@@ -1355,13 +1355,33 @@ describe('timed suspension messages', () => {
     expect(getMessageForAction('ACCOUNT_SUSPENSION_CHANGED')).toBeNull();
   });
 
+  it('ACCOUNT_SUSPENSION_CHANGED withdraws the end date when asked, in the approved wording', () => {
+    const msg = selectTemplate('ACCOUNT_SUSPENSION_CHANGED', null, null, null, null, null, null, true);
+    expect(msg).toBe("Your suspension no longer has a set end date.\n\nIf you believe this was a mistake, you can reply to this message to appeal.\n\nLearn more about our content policies: divine.video/terms | about.divine.video/faqs/ | divine.video/support");
+  });
+
+  it('a given but unparseable endsAt is never turned into a withdrawal', () => {
+    expect(selectTemplate('ACCOUNT_SUSPENSION_CHANGED', null, null, null, null, null, 'garbage', true)).toBeNull();
+  });
+
+  it('a withdrawal never states a date, and a stated end time wins over a withdrawal', () => {
+    expect(selectTemplate('ACCOUNT_SUSPENSION_CHANGED', null, null, null, null, null, END, true))
+      .toBe(selectTemplate('ACCOUNT_SUSPENSION_CHANGED', null, null, null, null, null, END));
+  });
+
+  it('only ACCOUNT_SUSPENSION_CHANGED reads the withdrawal flag', () => {
+    expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, null, true)).toBe(TODAY_SUSPENDED);
+    expect(selectTemplate('ACCOUNT_RESTORED', null, null, null, null, null, null, true))
+      .toBe(selectTemplate('ACCOUNT_RESTORED', null, null, null));
+  });
+
   it('keeps the new template out of the manual compose list', () => {
     expect(COMPOSE_TEMPLATES.map(t => t.key)).not.toContain('ACCOUNT_SUSPENSION_CHANGED');
   });
 
   describe('sendModerationDM passes options.endsAt to the template', () => {
     // Every test here starts with a full rate-limit window. The reason tells us
-    // whether a message was built: 'no message without a valid endsAt' means
+    // whether a message was built: 'no message without a valid endsAt or endDateWithdrawn' means
     // the template returned null, and 'Unknown action' means there was no
     // template. Both stop before the limit is checked. Account notices skip the
     // limit, so a built ACCOUNT_SUSPENSION_CHANGED goes on to the publish and
@@ -1400,11 +1420,19 @@ describe('timed suspension messages', () => {
       ws.sockets.length = 0; // the contained publish is the expected one
     });
 
-    it('has no ACCOUNT_SUSPENSION_CHANGED message without a valid endsAt, and says why', async () => {
+    it('has no ACCOUNT_SUSPENSION_CHANGED message without a valid endsAt or endDateWithdrawn, and says why', async () => {
       for (const options of [undefined, {}, { endsAt: 'garbage' }]) {
         const result = await sendModerationDM(recipient, null, 'ACCOUNT_SUSPENSION_CHANGED', null, rateLimitedEnv(), null, options);
-        expect(result, JSON.stringify(options)).toEqual({ sent: false, reason: 'ACCOUNT_SUSPENSION_CHANGED: no message without a valid endsAt' });
+        expect(result, JSON.stringify(options)).toEqual({ sent: false, reason: 'ACCOUNT_SUSPENSION_CHANGED: no message without a valid endsAt or endDateWithdrawn' });
       }
+    });
+
+    it('builds a withdrawal for ACCOUNT_SUSPENSION_CHANGED from options.endDateWithdrawn', async () => {
+      const real = getPublicKey(generateSecretKey());
+      const result = await sendModerationDM(real, null, 'ACCOUNT_SUSPENSION_CHANGED', null, rateLimitedEnv(real), null, { endDateWithdrawn: true });
+      expect(result).toEqual({ sent: false, reason: 'All relay publishes failed' });
+      expect(ws.sockets).toEqual(['ws://127.0.0.1:1']);
+      ws.sockets.length = 0;
     });
 
     it('still reports an action with no template as unknown', async () => {
