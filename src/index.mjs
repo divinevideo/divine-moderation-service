@@ -4716,7 +4716,7 @@ async function runMigration() {
         }
         // A JSON null has no fields, so it fails the recipientPubkey check
         // instead of throwing while being destructured.
-        const { recipientPubkey, action, reason, sha256, eventId, endsAt } = body ?? {};
+        const { recipientPubkey, action, reason, sha256, eventId, endsAt, endDateWithdrawn } = body ?? {};
 
         if (!isValidPubkey(recipientPubkey)) {
           return new Response(JSON.stringify({ error: 'Valid recipientPubkey (64-char hex) required' }), {
@@ -4753,8 +4753,31 @@ async function runMigration() {
             headers: { 'Content-Type': 'application/json' }
           });
         }
-        if (action === 'ACCOUNT_SUSPENSION_CHANGED' && !hasEndsAt) {
-          return new Response(JSON.stringify({ error: 'endsAt required for ACCOUNT_SUSPENSION_CHANGED' }), {
+        // Optional "this suspension no longer has an end date" signal. A bad use is a
+        // caller bug, so it is refused loudly rather than ignored: a withdrawal that
+        // is silently dropped leaves the person with the old date.
+        // Deliberately stricter than endsAt, where null means absent: a null here is a 400.
+        if (endDateWithdrawn !== undefined && typeof endDateWithdrawn !== 'boolean') {
+          return new Response(JSON.stringify({ error: 'endDateWithdrawn must be true or false' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        const withdrawsEnd = endDateWithdrawn === true;
+        if (withdrawsEnd && action !== 'ACCOUNT_SUSPENSION_CHANGED') {
+          return new Response(JSON.stringify({ error: 'endDateWithdrawn is only valid for ACCOUNT_SUSPENSION_CHANGED' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        if (withdrawsEnd && hasEndsAt) {
+          return new Response(JSON.stringify({ error: 'endDateWithdrawn cannot be combined with endsAt' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        if (action === 'ACCOUNT_SUSPENSION_CHANGED' && !hasEndsAt && !withdrawsEnd) {
+          return new Response(JSON.stringify({ error: 'endsAt or endDateWithdrawn required for ACCOUNT_SUSPENSION_CHANGED' }), {
             status: 400,
             headers: { 'Content-Type': 'application/json' }
           });
@@ -4777,11 +4800,11 @@ async function runMigration() {
           reason || null,
           env,
           null,
-          forwardEndsAt ? { endsAt } : {}
+          forwardEndsAt ? { endsAt } : withdrawsEnd ? { endDateWithdrawn: true } : {}
         );
 
         const authSource = authSourceFromVerification(verification);
-        console.log(`[API] /api/v1/notify: action=${action} recipient=${recipientPubkey.substring(0, 16)}... dm_sent=${dmResult.sent} ends_at_present=${hasEndsAt} (auth: ${authSource})${eventId ? ` eventId=${eventId}` : ''}`);
+        console.log(`[API] /api/v1/notify: action=${action} recipient=${recipientPubkey.substring(0, 16)}... dm_sent=${dmResult.sent} ends_at_present=${hasEndsAt} end_date_withdrawn=${withdrawsEnd} (auth: ${authSource})${eventId ? ` eventId=${eventId}` : ''}`);
 
         return new Response(JSON.stringify({
           success: true,

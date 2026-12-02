@@ -6521,13 +6521,54 @@ describe('POST /api/v1/notify', () => {
     it('rejects ACCOUNT_SUSPENSION_CHANGED without endsAt', async () => {
       const response = await postNotify({ action: 'ACCOUNT_SUSPENSION_CHANGED' });
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: 'endsAt required for ACCOUNT_SUSPENSION_CHANGED' });
+      expect(await response.json()).toEqual({ error: 'endsAt or endDateWithdrawn required for ACCOUNT_SUSPENSION_CHANGED' });
     });
 
     it('rejects ACCOUNT_SUSPENSION_CHANGED with a null endsAt', async () => {
       const response = await postNotify({ action: 'ACCOUNT_SUSPENSION_CHANGED', endsAt: null });
       expect(response.status).toBe(400);
-      expect((await response.json()).error).toContain('endsAt required');
+      expect((await response.json()).error).toContain('endsAt or endDateWithdrawn required');
+    });
+
+    it('accepts ACCOUNT_SUSPENSION_CHANGED with endDateWithdrawn instead of an endsAt', async () => {
+      const response = await postNotify({ action: 'ACCOUNT_SUSPENSION_CHANGED', endDateWithdrawn: true });
+      expect(response.status).toBe(200);
+      expect((await response.json()).success).toBe(true);
+    });
+
+    it('accepts a withdrawal that also carries a null endsAt', async () => {
+      const response = await postNotify({ action: 'ACCOUNT_SUSPENSION_CHANGED', endsAt: null, endDateWithdrawn: true });
+      expect(response.status).toBe(200);
+    });
+
+    it('rejects a withdrawal that also names an end date', async () => {
+      const response = await postNotify({ action: 'ACCOUNT_SUSPENSION_CHANGED', endsAt: END, endDateWithdrawn: true });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: 'endDateWithdrawn cannot be combined with endsAt' });
+    });
+
+    it('rejects endDateWithdrawn on any other action', async () => {
+      for (const action of ['ACCOUNT_SUSPENDED', 'ACCOUNT_RESTORED', 'ACCOUNT_BANNED']) {
+        const response = await postNotify({ action, endDateWithdrawn: true });
+        expect(response.status, action).toBe(400);
+        expect(await response.json()).toEqual({ error: 'endDateWithdrawn is only valid for ACCOUNT_SUSPENSION_CHANGED' });
+      }
+    });
+
+    it('rejects an endDateWithdrawn that is not a boolean', async () => {
+      for (const endDateWithdrawn of ['true', 1, {}, null]) {
+        const response = await postNotify({ action: 'ACCOUNT_SUSPENSION_CHANGED', endDateWithdrawn });
+        expect(response.status, JSON.stringify(endDateWithdrawn)).toBe(400);
+        expect(await response.json()).toEqual({ error: 'endDateWithdrawn must be true or false' });
+      }
+    });
+
+    it('treats endDateWithdrawn false as absent', async () => {
+      const ok = await postNotify({ action: 'ACCOUNT_SUSPENDED', endDateWithdrawn: false });
+      expect(ok.status).toBe(200);
+      const missing = await postNotify({ action: 'ACCOUNT_SUSPENSION_CHANGED', endDateWithdrawn: false });
+      expect(missing.status).toBe(400);
+      expect(await missing.json()).toEqual({ error: 'endsAt or endDateWithdrawn required for ACCOUNT_SUSPENSION_CHANGED' });
     });
 
     it('rejects an unparseable endsAt', async () => {

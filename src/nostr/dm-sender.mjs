@@ -132,13 +132,21 @@ const TEMPLATES = {
     return `Your account has been suspended${when ? ` until ${when}` : ''} for violating Divine's content policies.\n\nIf you believe this was a mistake, you can reply to this message to appeal.\n\n${FOOTER}`;
   },
 
-  // A running suspension's end time changed. Requires a parseable end time:
-  // with none there is nothing true to say, so there is no message. Not in
-  // COMPOSE_TEMPLATES, since a hand-composed message has no end time.
-  ACCOUNT_SUSPENSION_CHANGED: (_reason, _sha256, _title, _publishedAt, endsAt) => {
-    const when = endsAt ? formatEndTime(endsAt) : null;
-    return when
-      ? `Your suspension now ends on ${when}.\n\nIf you believe this was a mistake, you can reply to this message to appeal.\n\n${FOOTER}`
+  // A running suspension's end time changed, or was withdrawn. Either needs a parseable
+  // end time or an explicit withdrawal: with neither there is nothing true to say, so
+  // there is no message. A stated end time wins over a withdrawal, so a message never
+  // names a date and takes it back. The withdrawal wording is a fixed, approved text:
+  // it is the one place a person learns an end date they were told no longer applies.
+  // Not in COMPOSE_TEMPLATES, since a hand-composed message has neither.
+  ACCOUNT_SUSPENSION_CHANGED: (_reason, _sha256, _title, _publishedAt, endsAt, endWithdrawn) => {
+    // A given end is never a withdrawal: dated text if it parses, otherwise nothing.
+    const given = endsAt !== undefined && endsAt !== null && endsAt !== '';
+    const when = given ? formatEndTime(endsAt) : null;
+    const headline = given
+      ? (when ? `Your suspension now ends on ${when}.` : null)
+      : endWithdrawn === true ? 'Your suspension no longer has a set end date.' : null;
+    return headline
+      ? `${headline}\n\nIf you believe this was a mistake, you can reply to this message to appeal.\n\n${FOOTER}`
       : null;
   },
 
@@ -213,17 +221,18 @@ const CATEGORY_TEMPLATES = {
  * @param {string|null} title - Content title for identification (e.g., "My cool video")
  * @param {string|null} publishedAt - ISO date when content was published
  * @param {string|null} endsAt - ISO-8601 suspension end; read only by ACCOUNT_SUSPENDED and ACCOUNT_SUSPENSION_CHANGED
+ * @param {boolean} endWithdrawn - ACCOUNT_SUSPENSION_CHANGED only: say the suspension no longer has an end date (ignored when endsAt is given)
  * @returns {string|null} Message text, or null if action has no template or its template has
- *   nothing to say (ACCOUNT_SUSPENSION_CHANGED without a valid endsAt)
+ *   nothing to say (ACCOUNT_SUSPENSION_CHANGED without a valid endsAt or a withdrawal)
  */
-export function selectTemplate(action, reason, categories, sha256, title = null, publishedAt = null, endsAt = null) {
+export function selectTemplate(action, reason, categories, sha256, title = null, publishedAt = null, endsAt = null, endWithdrawn = false) {
   // Account-level actions (ACCOUNT_BANNED / ACCOUNT_SUSPENDED /
   // ACCOUNT_SUSPENSION_CHANGED / ACCOUNT_RESTORED) are not content-specific:
   // they take no category, and category `extra` text (e.g. self-harm crisis
   // lines) must never be spliced into an account notice.
   if (typeof action === 'string' && action.startsWith('ACCOUNT_')) {
     const accountTemplate = TEMPLATES[action];
-    return accountTemplate ? accountTemplate(null, null, null, null, endsAt) : null;
+    return accountTemplate ? accountTemplate(null, null, null, null, endsAt, endWithdrawn) : null;
   }
 
   let categoryInfo = null;
@@ -708,10 +717,11 @@ function publishToSingleRelay(event, relayUrl, env) {
  * @param {string} [options.title] - Content title
  * @param {string} [options.publishedAt] - ISO date when content was published
  * @param {string} [options.endsAt] - ISO-8601 suspension end (ACCOUNT_SUSPENDED, ACCOUNT_SUSPENSION_CHANGED)
+ * @param {boolean} [options.endDateWithdrawn] - ACCOUNT_SUSPENSION_CHANGED: the suspension no longer has an end date
  * @returns {Promise<{ sent: boolean, reason?: string }>}
  */
 export async function sendModerationDM(recipientPubkey, sha256, action, reason, env, ctx, options = {}) {
-  const { categories = null, title = null, publishedAt = null, endsAt = null } = options || {};
+  const { categories = null, title = null, publishedAt = null, endsAt = null, endDateWithdrawn = false } = options || {};
   try {
     // Validate inputs
     if (!recipientPubkey || typeof recipientPubkey !== 'string') {
@@ -733,13 +743,13 @@ export async function sendModerationDM(recipientPubkey, sha256, action, reason, 
     }
 
     // Build message: prefer category-specific template, fall back to generic
-    const message = selectTemplate(action, reason, categories, sha256, title, publishedAt, endsAt);
+    const message = selectTemplate(action, reason, categories, sha256, title, publishedAt, endsAt, endDateWithdrawn);
     if (!message) {
       // A known action can still build nothing: ACCOUNT_SUSPENSION_CHANGED has
-      // no message without a parseable endsAt.
+      // no message without a parseable endsAt or an endDateWithdrawn.
       return {
         sent: false,
-        reason: Object.hasOwn(TEMPLATES, action) ? `${action}: no message without a valid endsAt` : `Unknown action: ${action}`,
+        reason: Object.hasOwn(TEMPLATES, action) ? `${action}: no message without a valid endsAt or endDateWithdrawn` : `Unknown action: ${action}`,
       };
     }
 

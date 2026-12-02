@@ -86,6 +86,20 @@ describe('POST /api/v1/notify forwards endsAt', () => {
       expect.objectContaining({ endsAt: END }));
   });
 
+  it('passes the withdrawal to the DM sender for ACCOUNT_SUSPENSION_CHANGED', async () => {
+    const response = await post({ recipientPubkey: PK, action: 'ACCOUNT_SUSPENSION_CHANGED', endDateWithdrawn: true });
+    expect(response.status).toBe(200);
+    expect(dmMocks.sendModerationDM).toHaveBeenCalledWith(PK, null, 'ACCOUNT_SUSPENSION_CHANGED', null, expect.anything(), null,
+      { endDateWithdrawn: true });
+  });
+
+  it('passes no withdrawal when the caller sends none or false', async () => {
+    await post({ recipientPubkey: PK, action: 'ACCOUNT_SUSPENDED', endDateWithdrawn: false });
+    await post({ recipientPubkey: PK, action: 'ACCOUNT_SUSPENDED' });
+    expect(dmMocks.sendModerationDM).toHaveBeenCalledTimes(2);
+    for (const call of dmMocks.sendModerationDM.mock.calls) expect(call[6]?.endDateWithdrawn).toBeUndefined();
+  });
+
   it('does not pass endsAt for a non-suspension action', async () => {
     const response = await post({ recipientPubkey: PK, action: 'ACCOUNT_RESTORED', endsAt: END });
     expect(response.status).toBe(200);
