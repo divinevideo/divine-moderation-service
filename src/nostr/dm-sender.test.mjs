@@ -1357,7 +1357,7 @@ describe('timed suspension messages', () => {
 
   it('ACCOUNT_SUSPENSION_CHANGED withdraws the end date when asked, in the approved wording', () => {
     const msg = selectTemplate('ACCOUNT_SUSPENSION_CHANGED', null, null, null, null, null, null, true);
-    expect(msg).toBe("Your suspension no longer has a set end date.\n\nIf you believe this was a mistake, you can reply to this message to appeal.\n\nLearn more about our content policies: divine.video/terms | about.divine.video/faqs/ | divine.video/support");
+    expect(msg).toBe("Your account is suspended and no longer has a set end date.\n\nIf you believe this was a mistake, you can reply to this message to appeal.\n\nLearn more about our content policies: divine.video/terms | about.divine.video/faqs/ | divine.video/support");
   });
 
   it('a given but unparseable endsAt is never turned into a withdrawal', () => {
