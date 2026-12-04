@@ -192,6 +192,18 @@ export async function writeModerationLabels(sha256, classification, env, source)
         error: `HTTP ${resp.status}`,
       });
     }
+    // ClickHouse can report an exception raised after headers were sent in an
+    // HTTP 200 body, so a 200 alone does not prove the insert landed.
+    const okBody = await resp.text();
+    const exceptionCode = resp.headers?.get?.('x-clickhouse-exception-code');
+    if (exceptionCode || okBody.includes('DB::Exception')) {
+      console.error(`[LABELS] ${sha256}: ClickHouse write failed after HTTP ${resp.status}, dropped ${rowsToWrite.length} label(s):`, okBody);
+      return labelWriteResult('failed', {
+        attempted: attemptedCount,
+        deduped: dedupedCount,
+        error: `ClickHouse exception${exceptionCode ? ` ${exceptionCode}` : ''} after HTTP ${resp.status}`,
+      });
+    }
     console.log(`[LABELS] attempted=${attemptedCount} deduped=${dedupedCount} inserted=${rowsToWrite.length}`);
     return labelWriteResult('written', {
       attempted: attemptedCount,

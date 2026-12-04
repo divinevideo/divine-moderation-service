@@ -224,6 +224,44 @@ describe('writeModerationLabels', () => {
     consoleSpy.mockRestore();
   });
 
+  it('reports failure when ClickHouse sends an exception in an HTTP 200 body', async () => {
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve('Code: 36. DB::Exception: Unknown element \'bogus\' for enum'),
+    });
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await writeModerationLabels('abc123', {
+      action: 'QUARANTINE',
+      scores: { nudity: 0.9 },
+    }, mockEnv);
+
+    expect(result.status).toBe('failed');
+    expect(result.inserted).toBe(0);
+    expect(result.error).toBe('ClickHouse exception after HTTP 200');
+    consoleSpy.mockRestore();
+  });
+
+  it('reports failure when ClickHouse sets an exception code header on HTTP 200', async () => {
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'X-ClickHouse-Exception-Code': '36' }),
+      text: () => Promise.resolve(''),
+    });
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await writeModerationLabels('abc123', {
+      action: 'QUARANTINE',
+      scores: { nudity: 0.9 },
+    }, mockEnv);
+
+    expect(result.status).toBe('failed');
+    expect(result.error).toBe('ClickHouse exception 36 after HTTP 200');
+    consoleSpy.mockRestore();
+  });
+
   it('should handle fetch network errors gracefully without throwing', async () => {
     fetchSpy.mockRejectedValue(new Error('Network error'));
 
