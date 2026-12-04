@@ -63,10 +63,34 @@ async function fetchExistingDedupeKeys(rows, env) {
 }
 
 /**
+ * Outcome of one writeModerationLabels call.
+ *
+ * status:
+ * - `written`: `inserted` rows reached the table
+ * - `deduped`: every row was already in the table, nothing inserted
+ * - `no_labels`: no supported category produced a row at the confidence threshold
+ * - `not_configured`: rows were dropped because the ClickHouse binding is missing
+ * - `failed`: the insert was attempted but delivery could not be confirmed; see `error`
+ *
+ * @typedef {Object} LabelWriteResult
+ * @property {'written'|'deduped'|'no_labels'|'not_configured'|'failed'} status
+ * @property {number} attempted - rows built from scores above threshold
+ * @property {number} deduped - rows skipped because they already exist
+ * @property {number} inserted - rows confirmed by a successful insert response
+ * @property {string} [error]
+ */
+function labelWriteResult(status, { attempted = 0, deduped = 0, inserted = 0, error } = {}) {
+  const result = { status, attempted, deduped, inserted };
+  if (error) result.error = error;
+  return result;
+}
+
+/**
  * Write normalized moderation labels to the ClickHouse moderation_labels table.
  *
  * Only writes labels with scores >= 0.5 (meaningful confidence).
- * Gracefully handles errors (logs, does not throw).
+ * Logs configuration and write failures. Returns counts so callers can report
+ * confirmed writes.
  *
  * @param {string} sha256 - Content hash
  * @param {Object} classification - Moderation classification result
@@ -81,11 +105,10 @@ async function fetchExistingDedupeKeys(rows, env) {
  * @param {string} [source.sourceType] - Source type
  * @param {string} [source.transport] - Transport mechanism
  * @param {string} [source.operation] - Operation type (apply/clear)
+ * @returns {Promise<LabelWriteResult>}
  */
 export async function writeModerationLabels(sha256, classification, env, source) {
-  if (!env.CLICKHOUSE_URL || !env.CLICKHOUSE_PASSWORD) return;
-
-  const { action, category, severity } = classification;
+  const { action } = classification;
   const scores = classification.downstreamSignals?.scores || classification.scores;
   const reviewState = classification.reviewed_by ? 'human-confirmed' : 'automated';
   const sourceId = source?.sourceId || classification.provider || 'divine-hive';
@@ -117,10 +140,18 @@ export async function writeModerationLabels(sha256, classification, env, source)
     }
   }
 
-  if (rows.length === 0) return;
+  if (rows.length === 0) return labelWriteResult('no_labels');
+
+  const attemptedCount = rows.length;
+  if (!env.CLICKHOUSE_URL || !env.CLICKHOUSE_PASSWORD) {
+    console.warn(
+      `[LABELS] ${sha256}: dropped ${attemptedCount} label(s) from ${sourceId}: `
+      + 'CLICKHOUSE_URL or CLICKHOUSE_PASSWORD is not configured'
+    );
+    return labelWriteResult('not_configured', { attempted: attemptedCount });
+  }
 
   const dedupeEnabled = env.LABEL_WRITE_DEDUPE_ENABLED !== 'false';
-  const attemptedCount = rows.length;
   let rowsToWrite = rows;
   if (dedupeEnabled) {
     try {
@@ -134,7 +165,7 @@ export async function writeModerationLabels(sha256, classification, env, source)
   const dedupedCount = attemptedCount - rowsToWrite.length;
   if (rowsToWrite.length === 0) {
     console.log(`[LABELS] attempted=${attemptedCount} deduped=${dedupedCount} inserted=0`);
-    return;
+    return labelWriteResult('deduped', { attempted: attemptedCount, deduped: dedupedCount });
   }
 
   const query = 'INSERT INTO moderation_labels FORMAT JSONEachRow';
@@ -152,13 +183,38 @@ export async function writeModerationLabels(sha256, classification, env, source)
         updated_at: new Date().toISOString(),
       })).join('\n'),
     });
+    const body = await resp.text();
     if (!resp.ok) {
-      console.error('[LABELS] ClickHouse write failed:', resp.status, await resp.text());
-      return;
+      console.error(`[LABELS] ${sha256}: ClickHouse write failed for ${rowsToWrite.length} label(s):`, resp.status, body);
+      return labelWriteResult('failed', {
+        attempted: attemptedCount,
+        deduped: dedupedCount,
+        error: `HTTP ${resp.status}`,
+      });
+    }
+    // ClickHouse returns an empty body for a successful INSERT. An error
+    // after headers were sent or a proxy error page can arrive with HTTP 200.
+    const exceptionCode = resp.headers?.get?.('x-clickhouse-exception-code');
+    if (exceptionCode || body.trim()) {
+      const error = exceptionCode || body.includes('DB::Exception')
+        ? `ClickHouse exception${exceptionCode ? ` ${exceptionCode}` : ''} after HTTP ${resp.status}`
+        : `Unexpected ClickHouse response body after HTTP ${resp.status}`;
+      console.error(`[LABELS] ${sha256}: could not confirm delivery of ${rowsToWrite.length} label(s): ${error}`);
+      return labelWriteResult('failed', {
+        attempted: attemptedCount,
+        deduped: dedupedCount,
+        error,
+      });
     }
     console.log(`[LABELS] attempted=${attemptedCount} deduped=${dedupedCount} inserted=${rowsToWrite.length}`);
+    return labelWriteResult('written', {
+      attempted: attemptedCount,
+      deduped: dedupedCount,
+      inserted: rowsToWrite.length,
+    });
   } catch (err) {
-    console.error('[LABELS] ClickHouse write error:', err.message);
+    console.error(`[LABELS] ${sha256}: ClickHouse write error, could not confirm delivery of ${rowsToWrite.length} label(s):`, err.message);
+    return labelWriteResult('failed', { attempted: attemptedCount, deduped: dedupedCount, error: err.message });
   }
 }
 

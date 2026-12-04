@@ -26,21 +26,35 @@ describe('writeModerationLabels', () => {
     vi.stubGlobal('fetch', fetchSpy);
   });
 
-  it('should skip when CLICKHOUSE_URL is not configured', async () => {
-    delete mockEnv.CLICKHOUSE_URL;
-    await writeModerationLabels('abc123', { action: 'QUARANTINE', scores: { nudity: 0.9 } }, mockEnv);
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
+  for (const missing of ['CLICKHOUSE_URL', 'CLICKHOUSE_PASSWORD']) {
+    it(`reports and logs dropped labels when ${missing} is not configured`, async () => {
+      delete mockEnv[missing];
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-  it('should skip when CLICKHOUSE_PASSWORD is not configured', async () => {
-    delete mockEnv.CLICKHOUSE_PASSWORD;
-    await writeModerationLabels('abc123', { action: 'QUARANTINE', scores: { nudity: 0.9 } }, mockEnv);
-    expect(fetchSpy).not.toHaveBeenCalled();
+      const result = await writeModerationLabels('abc123', { action: 'QUARANTINE', scores: { nudity: 0.9 } }, mockEnv);
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(result).toEqual({ status: 'not_configured', attempted: 1, deduped: 0, inserted: 0 });
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('dropped 1 label(s)'));
+      warnSpy.mockRestore();
+    });
+  }
+
+  it('reports no_labels without logging a drop when unconfigured and nothing clears the threshold', async () => {
+    delete mockEnv.CLICKHOUSE_URL;
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const result = await writeModerationLabels('abc123', { action: 'SAFE', scores: { nudity: 0.2 } }, mockEnv);
+
+    expect(result.status).toBe('no_labels');
+    expect(warnSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 
   it('should skip when scores are empty', async () => {
-    await writeModerationLabels('abc123', { action: 'SAFE', scores: {} }, mockEnv);
+    const result = await writeModerationLabels('abc123', { action: 'SAFE', scores: {} }, mockEnv);
     expect(fetchSpy).not.toHaveBeenCalled();
+    expect(result).toEqual({ status: 'no_labels', attempted: 0, deduped: 0, inserted: 0 });
   });
 
   it('should skip when scores are undefined', async () => {
@@ -57,11 +71,12 @@ describe('writeModerationLabels', () => {
   });
 
   it('should write labels for scores at or above 0.5', async () => {
-    await writeModerationLabels('abc123', {
+    const result = await writeModerationLabels('abc123', {
       action: 'QUARANTINE',
       scores: { nudity: 0.9, violence: 0.3 },
     }, mockEnv);
 
+    expect(result).toEqual({ status: 'written', attempted: 1, deduped: 0, inserted: 1 });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [url, opts] = fetchSpy.mock.calls[0];
     expect(url).toContain('clickhouse.example.com');
@@ -195,17 +210,76 @@ describe('writeModerationLabels', () => {
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     // Should not throw
-    await writeModerationLabels('abc123', {
+    const result = await writeModerationLabels('abc123', {
       action: 'QUARANTINE',
       scores: { nudity: 0.9 },
     }, mockEnv);
 
+    expect(result).toEqual({ status: 'failed', attempted: 1, deduped: 0, inserted: 0, error: 'HTTP 500' });
     expect(consoleSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[LABELS] ClickHouse write failed:'),
+      expect.stringContaining('ClickHouse write failed for 1 label(s):'),
       500,
       'Internal Server Error'
     );
     consoleSpy.mockRestore();
+  });
+
+  it('reports failure when ClickHouse sends an exception in an HTTP 200 body', async () => {
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve('Code: 36. DB::Exception: Unknown element \'bogus\' for enum'),
+    });
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await writeModerationLabels('abc123', {
+      action: 'QUARANTINE',
+      scores: { nudity: 0.9 },
+    }, mockEnv);
+
+    expect(result.status).toBe('failed');
+    expect(result.inserted).toBe(0);
+    expect(result.error).toBe('ClickHouse exception after HTTP 200');
+    consoleSpy.mockRestore();
+  });
+
+  it('reports failure when ClickHouse sets an exception code header on HTTP 200', async () => {
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'X-ClickHouse-Exception-Code': '36' }),
+      text: () => Promise.resolve(''),
+    });
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await writeModerationLabels('abc123', {
+      action: 'QUARANTINE',
+      scores: { nudity: 0.9 },
+    }, mockEnv);
+
+    expect(result.status).toBe('failed');
+    expect(result.error).toBe('ClickHouse exception 36 after HTTP 200');
+    consoleSpy.mockRestore();
+  });
+
+  it('does not count a proxy page returned with HTTP 200 as a successful insert', async () => {
+    fetchSpy.mockResolvedValue(new Response('<html>Service unavailable</html>', { status: 200 }));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await writeModerationLabels('abc123', {
+      action: 'QUARANTINE',
+      scores: { nudity: 0.9 },
+    }, mockEnv);
+
+    expect(result).toEqual({
+      status: 'failed',
+      attempted: 1,
+      deduped: 0,
+      inserted: 0,
+      error: 'Unexpected ClickHouse response body after HTTP 200',
+    });
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('could not confirm delivery of 1 label(s)'));
+    errorSpy.mockRestore();
   });
 
   it('should handle fetch network errors gracefully without throwing', async () => {
@@ -214,13 +288,14 @@ describe('writeModerationLabels', () => {
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     // Should not throw
-    await writeModerationLabels('abc123', {
+    const result = await writeModerationLabels('abc123', {
       action: 'QUARANTINE',
       scores: { nudity: 0.9 },
     }, mockEnv);
 
+    expect(result).toEqual({ status: 'failed', attempted: 1, deduped: 0, inserted: 0, error: 'Network error' });
     expect(consoleSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[LABELS] ClickHouse write error:'),
+      expect.stringContaining('ClickHouse write error, could not confirm delivery of 1 label(s):'),
       'Network error'
     );
     consoleSpy.mockRestore();
@@ -259,13 +334,14 @@ describe('writeModerationLabels', () => {
         text: () => Promise.resolve(''),
       });
 
-    await writeModerationLabels('abc123', {
+    const result = await writeModerationLabels('abc123', {
       action: 'QUARANTINE',
       scores: { nudity: 0.9 },
       provider: 'divine-hive',
     }, mockEnv);
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ status: 'deduped', attempted: 1, deduped: 1, inserted: 0 });
   });
 
   it('should still insert when dedupe check fails', async () => {
