@@ -217,7 +217,7 @@ describe('writeModerationLabels', () => {
 
     expect(result).toEqual({ status: 'failed', attempted: 1, deduped: 0, inserted: 0, error: 'HTTP 500' });
     expect(consoleSpy).toHaveBeenCalledWith(
-      expect.stringContaining('ClickHouse write failed, dropped 1 label(s):'),
+      expect.stringContaining('ClickHouse write failed for 1 label(s):'),
       500,
       'Internal Server Error'
     );
@@ -262,6 +262,26 @@ describe('writeModerationLabels', () => {
     consoleSpy.mockRestore();
   });
 
+  it('does not count a proxy page returned with HTTP 200 as a successful insert', async () => {
+    fetchSpy.mockResolvedValue(new Response('<html>Service unavailable</html>', { status: 200 }));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await writeModerationLabels('abc123', {
+      action: 'QUARANTINE',
+      scores: { nudity: 0.9 },
+    }, mockEnv);
+
+    expect(result).toEqual({
+      status: 'failed',
+      attempted: 1,
+      deduped: 0,
+      inserted: 0,
+      error: 'Unexpected ClickHouse response body after HTTP 200',
+    });
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('could not confirm delivery of 1 label(s)'));
+    errorSpy.mockRestore();
+  });
+
   it('should handle fetch network errors gracefully without throwing', async () => {
     fetchSpy.mockRejectedValue(new Error('Network error'));
 
@@ -275,7 +295,7 @@ describe('writeModerationLabels', () => {
 
     expect(result).toEqual({ status: 'failed', attempted: 1, deduped: 0, inserted: 0, error: 'Network error' });
     expect(consoleSpy).toHaveBeenCalledWith(
-      expect.stringContaining('ClickHouse write error, dropped 1 label(s):'),
+      expect.stringContaining('ClickHouse write error, could not confirm delivery of 1 label(s):'),
       'Network error'
     );
     consoleSpy.mockRestore();

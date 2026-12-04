@@ -68,15 +68,15 @@ async function fetchExistingDedupeKeys(rows, env) {
  * status:
  * - `written`: `inserted` rows reached the table
  * - `deduped`: every row was already in the table, nothing inserted
- * - `no_labels`: no score cleared the threshold, nothing to write
+ * - `no_labels`: no supported category produced a row at the confidence threshold
  * - `not_configured`: rows were dropped because the ClickHouse binding is missing
- * - `failed`: the insert was attempted and failed; see `error`
+ * - `failed`: the insert was attempted but delivery could not be confirmed; see `error`
  *
  * @typedef {Object} LabelWriteResult
  * @property {'written'|'deduped'|'no_labels'|'not_configured'|'failed'} status
  * @property {number} attempted - rows built from scores above threshold
  * @property {number} deduped - rows skipped because they already exist
- * @property {number} inserted - rows the insert accepted
+ * @property {number} inserted - rows confirmed by a successful insert response
  * @property {string} [error]
  */
 function labelWriteResult(status, { attempted = 0, deduped = 0, inserted = 0, error } = {}) {
@@ -89,8 +89,8 @@ function labelWriteResult(status, { attempted = 0, deduped = 0, inserted = 0, er
  * Write normalized moderation labels to the ClickHouse moderation_labels table.
  *
  * Only writes labels with scores >= 0.5 (meaningful confidence).
- * Never throws. Every outcome other than a successful insert is logged, and the
- * returned result says what happened so callers do not count undelivered labels.
+ * Logs configuration and write failures. Returns counts so callers can report
+ * confirmed writes.
  *
  * @param {string} sha256 - Content hash
  * @param {Object} classification - Moderation classification result
@@ -183,25 +183,27 @@ export async function writeModerationLabels(sha256, classification, env, source)
         updated_at: new Date().toISOString(),
       })).join('\n'),
     });
+    const body = await resp.text();
     if (!resp.ok) {
-      const body = await resp.text();
-      console.error(`[LABELS] ${sha256}: ClickHouse write failed, dropped ${rowsToWrite.length} label(s):`, resp.status, body);
+      console.error(`[LABELS] ${sha256}: ClickHouse write failed for ${rowsToWrite.length} label(s):`, resp.status, body);
       return labelWriteResult('failed', {
         attempted: attemptedCount,
         deduped: dedupedCount,
         error: `HTTP ${resp.status}`,
       });
     }
-    // ClickHouse can report an exception raised after headers were sent in an
-    // HTTP 200 body, so a 200 alone does not prove the insert landed.
-    const okBody = await resp.text();
+    // ClickHouse returns an empty body for a successful INSERT. An error
+    // after headers were sent or a proxy error page can arrive with HTTP 200.
     const exceptionCode = resp.headers?.get?.('x-clickhouse-exception-code');
-    if (exceptionCode || okBody.includes('DB::Exception')) {
-      console.error(`[LABELS] ${sha256}: ClickHouse write failed after HTTP ${resp.status}, dropped ${rowsToWrite.length} label(s):`, okBody);
+    if (exceptionCode || body.trim()) {
+      const error = exceptionCode || body.includes('DB::Exception')
+        ? `ClickHouse exception${exceptionCode ? ` ${exceptionCode}` : ''} after HTTP ${resp.status}`
+        : `Unexpected ClickHouse response body after HTTP ${resp.status}`;
+      console.error(`[LABELS] ${sha256}: could not confirm delivery of ${rowsToWrite.length} label(s): ${error}`);
       return labelWriteResult('failed', {
         attempted: attemptedCount,
         deduped: dedupedCount,
-        error: `ClickHouse exception${exceptionCode ? ` ${exceptionCode}` : ''} after HTTP ${resp.status}`,
+        error,
       });
     }
     console.log(`[LABELS] attempted=${attemptedCount} deduped=${dedupedCount} inserted=${rowsToWrite.length}`);
@@ -211,7 +213,7 @@ export async function writeModerationLabels(sha256, classification, env, source)
       inserted: rowsToWrite.length,
     });
   } catch (err) {
-    console.error(`[LABELS] ${sha256}: ClickHouse write error, dropped ${rowsToWrite.length} label(s):`, err.message);
+    console.error(`[LABELS] ${sha256}: ClickHouse write error, could not confirm delivery of ${rowsToWrite.length} label(s):`, err.message);
     return labelWriteResult('failed', { attempted: attemptedCount, deduped: dedupedCount, error: err.message });
   }
 }
