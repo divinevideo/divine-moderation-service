@@ -22,7 +22,9 @@ export const AI_DETECTOR_SOURCE = {
   sourceId: 'divine-ai-detector',
   sourceOwner: 'divine',
   sourceType: 'machine-labeler',
-  transport: 'ai-detector-enrichment',
+  // Must be a value of moderation_labels.transport (Enum8): the detector's
+  // verdicts reach the table through this moderation service.
+  transport: 'moderation-api',
   operation: 'apply',
 };
 
@@ -75,7 +77,7 @@ export function nsfwEnvelopeToScores(envelope) {
  * @param {Object} [opts]
  * @param {Function} [opts.detect] - injectable detectSignals, for tests
  * @param {Function} [opts.writeLabels] - injectable writer, for tests
- * @returns {Promise<{skipped: boolean, reason?: string, labelsWritten: number, signals?: Object}>}
+ * @returns {Promise<{skipped: boolean, reason?: string, labelsWritten: number, labelDelivery?: Object, signals?: Object}>}
  */
 export async function enrichWithAiDetector(sha256, videoUrl, env = {}, opts = {}) {
   if (!isEnrichmentEnabled(env)) {
@@ -112,17 +114,32 @@ export async function enrichWithAiDetector(sha256, videoUrl, env = {}, opts = {}
     scores,
   };
 
+  let delivery;
   try {
-    await writeLabels(sha256, classification, env, AI_DETECTOR_SOURCE);
+    delivery = await writeLabels(sha256, classification, env, AI_DETECTOR_SOURCE);
   } catch (error) {
     console.warn(`[AI-DETECTOR] label write failed for ${sha256}: ${error.message}`);
-    return { skipped: false, labelsWritten: 0, signals: states };
+    return {
+      skipped: false,
+      labelsWritten: 0,
+      labelDelivery: { status: 'failed', error: error.message },
+      signals: states,
+    };
   }
 
-  const written = Object.keys(scores).length;
+  // Only rows the writer reports as inserted count. A writer that returns no
+  // result has not told us anything landed.
+  const written = typeof delivery?.inserted === 'number' ? delivery.inserted : 0;
+  const deliveryStatus = delivery?.status || 'unknown';
   console.log(
     `[AI-DETECTOR] ${sha256}: nsfw=${nsfw.class} ${nsfw.confidence?.toFixed?.(3)} `
-    + `(${nsfw.frames_flagged}/${nsfw.total_frames} frames) -> ${written} label(s)`
+    + `(${nsfw.frames_flagged}/${nsfw.total_frames} frames) -> `
+    + `delivery=${deliveryStatus}, ${written} label(s) written`
   );
-  return { skipped: false, labelsWritten: written, signals: states };
+  return {
+    skipped: false,
+    labelsWritten: written,
+    labelDelivery: delivery || { status: 'unknown' },
+    signals: states,
+  };
 }

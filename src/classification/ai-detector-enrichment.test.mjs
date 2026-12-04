@@ -80,10 +80,12 @@ describe('enrichWithAiDetector', () => {
     const detect = vi.fn().mockResolvedValue({
       signals: { nsfw: { state: 'detected', class: 'porn', confidence: 0.93, frames_flagged: 5, total_frames: 8 } },
     });
-    const writeLabels = vi.fn().mockResolvedValue(undefined);
+    const delivery = { status: 'written', attempted: 1, deduped: 0, inserted: 1 };
+    const writeLabels = vi.fn().mockResolvedValue(delivery);
     const res = await enrichWithAiDetector('sha', 'https://v/1.mp4', ON, { detect, writeLabels });
 
     expect(res.labelsWritten).toBe(1);
+    expect(res.labelDelivery).toEqual(delivery);
     const [sha, classification, , source] = writeLabels.mock.calls[0];
     expect(sha).toBe('sha');
     expect(classification.scores).toEqual({ porn: 0.93 });
@@ -122,5 +124,46 @@ describe('enrichWithAiDetector', () => {
     const writeLabels = vi.fn().mockRejectedValue(new Error('clickhouse down'));
     const res = await enrichWithAiDetector('sha', 'https://v/1.mp4', ON, { detect, writeLabels });
     expect(res.labelsWritten).toBe(0);
+    expect(res.labelDelivery).toEqual({ status: 'failed', error: 'clickhouse down' });
+  });
+
+  it('does not count labels the writer dropped', async () => {
+    const detect = vi.fn().mockResolvedValue({
+      signals: { nsfw: { state: 'detected', class: 'porn', confidence: 0.93 } },
+    });
+    for (const delivery of [
+      { status: 'not_configured', attempted: 1, deduped: 0, inserted: 0 },
+      { status: 'failed', attempted: 1, deduped: 0, inserted: 0, error: 'HTTP 500' },
+      { status: 'no_labels', attempted: 0, deduped: 0, inserted: 0 },
+    ]) {
+      const writeLabels = vi.fn().mockResolvedValue(delivery);
+      const res = await enrichWithAiDetector('sha', 'https://v/1.mp4', ON, { detect, writeLabels });
+      expect(res.labelsWritten).toBe(0);
+      expect(res.labelDelivery.status).toBe(delivery.status);
+    }
+  });
+
+  it('does not count labels when the writer reports nothing', async () => {
+    const detect = vi.fn().mockResolvedValue({
+      signals: { nsfw: { state: 'detected', class: 'porn', confidence: 0.93 } },
+    });
+    const writeLabels = vi.fn().mockResolvedValue(undefined);
+    const res = await enrichWithAiDetector('sha', 'https://v/1.mp4', ON, { detect, writeLabels });
+    expect(res.labelsWritten).toBe(0);
+    expect(res.labelDelivery).toEqual({ status: 'unknown' });
+  });
+
+  it('counts a below-threshold verdict as no labels when the real writer runs unconfigured', async () => {
+    const detect = vi.fn().mockResolvedValue({
+      signals: { nsfw: { state: 'detected', class: 'porn', confidence: 0.3 } },
+    });
+    const res = await enrichWithAiDetector('sha', 'https://v/1.mp4', ON, { detect });
+    expect(res.labelsWritten).toBe(0);
+    expect(res.labelDelivery.status).toBe('no_labels');
+  });
+
+  it('labels its rows with a transport the moderation_labels table accepts', () => {
+    // moderation_labels.transport is Enum8('nostr-1985', 'moderation-api', 'partner-api', 'self-label').
+    expect(['nostr-1985', 'moderation-api', 'partner-api', 'self-label']).toContain(AI_DETECTOR_SOURCE.transport);
   });
 });
