@@ -137,6 +137,9 @@ const TEMPLATES = {
   // there is no message. A stated end time wins over a withdrawal, so a message never
   // names a date and takes it back. The withdrawal wording is a fixed, approved text:
   // it is the one place a person learns an end date they were told no longer applies.
+  // It says the account is suspended, not only that the date is gone: the person may have
+  // been told something else since the date (restored by an age-review clear, or banned),
+  // and the withdrawal can be the only message for the suspension that now stands.
   // Not in COMPOSE_TEMPLATES, since a hand-composed message has neither.
   ACCOUNT_SUSPENSION_CHANGED: (_reason, _sha256, _title, _publishedAt, endsAt, endWithdrawn) => {
     // A given end is never a withdrawal: dated text if it parses, otherwise nothing.
@@ -144,7 +147,7 @@ const TEMPLATES = {
     const when = given ? formatEndTime(endsAt) : null;
     const headline = given
       ? (when ? `Your suspension now ends on ${when}.` : null)
-      : endWithdrawn === true ? 'Your suspension no longer has a set end date.' : null;
+      : endWithdrawn === true ? 'Your account is suspended and no longer has a set end date.' : null;
     return headline
       ? `${headline}\n\nIf you believe this was a mistake, you can reply to this message to appeal.\n\n${FOOTER}`
       : null;
