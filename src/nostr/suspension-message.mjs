@@ -24,7 +24,12 @@ export const NOTE_MAX = 500;
 
 // Control characters other than a line break, and characters that are invisible or
 // change text direction. U+200C and U+200D stay: Persian spelling and joined emoji need them.
-const UNSAFE = /(?!\n)\p{Cc}|[\u061C\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/gu;
+// So do variation selectors (emoji presentation) and U+180E (Mongolian spelling).
+const UNSAFE = /(?!\n)\p{Cc}|[\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]/gu;
+// Tag characters are invisible too, except inside a subdivision flag such as England's:
+// a black flag, a subdivision code (3 to 7 tag letters or digits), then a cancel tag.
+// Those flags are kept and every other tag goes, so no tag run can carry longer hidden text.
+const STRAY_TAGS = /(\u{1F3F4}[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{3,7}\u{E007F})|[\u{E0000}-\u{E007F}]/gu;
 
 // Anything a reader can see. U+2800 is a blank braille cell.
 const VISIBLE = /[^\s\p{Default_Ignorable_Code_Point}\u2800]/u;
@@ -35,6 +40,7 @@ function cleanNote(raw) {
     .replace(/\r\n?|[\v\f\u0085\u2028\u2029]/g, '\n')
     .replace(/\t/g, ' ')
     .replace(UNSAFE, '')
+    .replace(STRAY_TAGS, (_tag, flag) => flag ?? '')
     .split('\n')
     // Preserve joiners in visible text and blank out lines with nothing visible.
     .map((line) => VISIBLE.test(line) ? line : '')

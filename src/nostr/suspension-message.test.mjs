@@ -8,6 +8,7 @@ import { NOTE_MAX, buildSuspensionMessage, parseSuspension } from './suspension-
 
 const WHEN = 'Tuesday 24 November 2026 at 14:00 UTC';
 const FAMILY = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+const ENGLAND = '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}';
 
 const clean = (fields = {}) => ({ reason: 'harassment_dms', qualifier: null, banWarning: false, note: null, length: null, ...fields });
 const build = (fields, { endsText = null, endWithdrawn = false } = {}) => buildSuspensionMessage(clean(fields), { endsText, endWithdrawn });
@@ -193,12 +194,20 @@ describe('parseSuspension', () => {
       ['blank lines holding only joiners', 'a\n\u200C\n\u200D\nb', 'a\n\nb'],
       ['blank lines holding only spaces or tabs', 'a\n \n\t\n  \nb', 'a\n\nb'],
       ['blank lines holding only non-breaking spaces', 'a\n\u00A0\n\u00A0\nb', 'a\n\nb'],
+      ['blank lines holding only blank-looking letters', 'a\n\u2800\n\u3164\n\u00AD\nb', 'a\n\nb'],
+      ['blank-looking lines around it', '\u2800\n\u3164 \na\n\u2800\n', 'a'],
       ['an indent after blank lines, kept', 'a\n \n \n  b', 'a\n\n  b'],
       ['other line breaks, as pasted from slides', 'a\vb\fc\u0085d\u2028e\u2029f', 'a\nb\nc\nd\ne\nf'],
       ['spaces and line breaks around it', ' \n a \n ', 'a'],
       ['tabs', 'a\tb', 'a b'],
       ['control characters', 'a\u0000\u0007\u001B\u007F\u0080\u009Fb', 'ab'],
       ['every invisible and direction character', 'a\u061C\u200B\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2060\u2066\u2067\u2068\u2069\uFEFFb', 'ab'],
+      ['invisible operators and other formatting characters', 'a\u2061\u2062\u2063\u2064\u206A\u206B\u206C\u206D\u206E\u206F\uFFF9\uFFFA\uFFFBb', 'ab'],
+      ['tag characters outside a flag, keeping the flag', `a\u{E0069}\u{E0067}\u{E007F}b ${ENGLAND} \u{E0001}c\u{1F3F4}`, `ab ${ENGLAND} c\u{1F3F4}`],
+      ['two flags back to back, then stray tags', `${ENGLAND}${ENGLAND}\u{E0067}\u{E007F}`, `${ENGLAND}${ENGLAND}`],
+      ['a flag with no cancel tag', 'a\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}', 'a\u{1F3F4}'],
+      ['a flag-shaped run too long for a subdivision code', 'a\u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E006D}\u{E0065}\u{E007F}', 'a\u{1F3F4}'],
+      ['a flag-shaped run holding a space or capital', 'a\u{1F3F4}\u{E0067}\u{E0020}\u{E0042}\u{E007F}', 'a\u{1F3F4}'],
       ['half an emoji', 'a\uD83Db', 'a\uFFFDb'],
     ])('%s', (_name, raw, expected) => {
       expect(note(raw)).toBe(expected);
@@ -206,6 +215,11 @@ describe('parseSuspension', () => {
 
     it('keeps joined emoji, non-joiners and one blank line', () => {
       const text = `${FAMILY} \u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645\n\nb`;
+      expect(note(text)).toBe(text);
+    });
+
+    it('keeps emoji presentation, subdivision flags and the Mongolian vowel separator', () => {
+      const text = `\u2764\uFE0F ${ENGLAND} \u1828\u180E\u1820`;
       expect(note(text)).toBe(text);
     });
 
