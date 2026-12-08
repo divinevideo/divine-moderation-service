@@ -21,6 +21,11 @@ const MAX_LENGTH = { hours: 365 * 24, days: 365 };
 
 /** Longest note allowed, in Unicode code points, after cleaning. */
 export const NOTE_MAX = 500;
+const NOTE_TOO_LONG = `suspension.note must be at most ${NOTE_MAX} characters`;
+// A note longer than this, in UTF-16 units, is refused before it is cleaned, so its size
+// never decides how much work cleaning and counting do. A full note of emoji (two units
+// each) fits, with up to 1000 units to spare for what cleaning would remove.
+const RAW_NOTE_MAX = NOTE_MAX * 4;
 
 // Control characters other than a line break, and characters that are invisible or
 // change text direction. U+200C and U+200D stay: Persian spelling and joined emoji need them.
@@ -81,10 +86,9 @@ export function parseSuspension(value, { hasEndsAt }) {
   if (typeof banWarning !== 'boolean') return { error: 'suspension.banWarning must be true or false' };
 
   if (rawNote !== null && typeof rawNote !== 'string') return { error: 'suspension.note must be text' };
+  if (rawNote !== null && rawNote.length > RAW_NOTE_MAX) return { error: NOTE_TOO_LONG };
   const note = rawNote === null ? null : cleanNote(rawNote);
-  if (note !== null && [...note].length > NOTE_MAX) {
-    return { error: `suspension.note must be at most ${NOTE_MAX} characters` };
-  }
+  if (note !== null && [...note].length > NOTE_MAX) return { error: NOTE_TOO_LONG };
   if (reason === 'other' && note === null) {
     return { error: 'suspension.note is required when suspension.reason is other' };
   }

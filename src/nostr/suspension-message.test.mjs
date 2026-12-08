@@ -235,5 +235,12 @@ describe('parseSuspension', () => {
       expect(note(` ${full}\u200B\r\n`)).toBe(full);
       expect(parse({ reason: 'harassment_dms', note: `${full}a` }).error).toBe('suspension.note must be at most 500 characters');
     });
+
+    it('refuses a note over four times the limit before cleaning it', () => {
+      const padded = (units) => `${' '.repeat(units - 1)}a`;
+      expect(note(padded(4 * NOTE_MAX))).toBe('a');
+      expect(parse({ reason: 'harassment_dms', note: padded(4 * NOTE_MAX + 1) }))
+        .toEqual({ error: 'suspension.note must be at most 500 characters' });
+    });
   });
 });
