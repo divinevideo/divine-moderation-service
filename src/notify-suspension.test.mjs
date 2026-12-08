@@ -249,13 +249,20 @@ describe('POST /api/v1/notify with suspension', () => {
   });
 });
 
-describe('sendModerationDM with a suspension option', () => {
+describe('selectTemplate with a suspension', () => {
   it('uses the new message only for ACCOUNT_SUSPENDED', async () => {
     const { selectTemplate } = await import('./nostr/dm-sender.mjs');
     const suspension = { ...SUSPENSION, length: null };
-    for (const action of ['ACCOUNT_BANNED', 'ACCOUNT_RESTORED', 'PERMANENT_BAN']) {
-      const plain = selectTemplate(action, null, null, null);
-      expect(selectTemplate(action, null, null, null, null, null, null, false, suspension)).toBe(plain);
+    for (const [action, endsAt, endWithdrawn] of [
+      ['ACCOUNT_SUSPENSION_CHANGED', END, false],
+      ['ACCOUNT_SUSPENSION_CHANGED', null, true],
+      ['ACCOUNT_BANNED', null, false],
+      ['ACCOUNT_RESTORED', null, false],
+      ['PERMANENT_BAN', null, false],
+    ]) {
+      const plain = selectTemplate(action, null, null, null, null, null, endsAt, endWithdrawn);
+      expect(plain).toEqual(expect.any(String));
+      expect(selectTemplate(action, null, null, null, null, null, endsAt, endWithdrawn, suspension)).toBe(plain);
     }
     expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, null, false, suspension)).toBe(OPEN);
   });
