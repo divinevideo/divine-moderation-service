@@ -35,10 +35,13 @@ function cleanNote(raw) {
     .replace(/\r\n?|[\v\f\u0085\u2028\u2029]/g, '\n')
     .replace(/\t/g, ' ')
     .replace(UNSAFE, '')
-    // At most one blank line in a row, counting a line of only spaces as blank.
-    .replace(/\n(?:[^\S\n]*\n){2,}/g, '\n\n')
+    .split('\n')
+    // Preserve joiners in visible text and blank out lines with nothing visible.
+    .map((line) => VISIBLE.test(line) ? line : '')
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
-  return VISIBLE.test(note) ? note : null;
+  return note || null;
 }
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);

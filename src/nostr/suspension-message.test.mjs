@@ -190,6 +190,7 @@ describe('parseSuspension', () => {
       ['Windows and old Mac line breaks', 'a\r\nb\rc', 'a\nb\nc'],
       ['five blank lines', 'a\n\n\n\n\n\nb', 'a\n\nb'],
       ['blank lines hidden by invisible characters', 'a\n\u200B\n\u200B\nb', 'a\n\nb'],
+      ['blank lines holding only joiners', 'a\n\u200C\n\u200D\nb', 'a\n\nb'],
       ['blank lines holding only spaces or tabs', 'a\n \n\t\n  \nb', 'a\n\nb'],
       ['blank lines holding only non-breaking spaces', 'a\n\u00A0\n\u00A0\nb', 'a\n\nb'],
       ['an indent after blank lines, kept', 'a\n \n \n  b', 'a\n\n  b'],
