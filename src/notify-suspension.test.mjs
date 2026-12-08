@@ -259,4 +259,13 @@ describe('sendModerationDM with a suspension option', () => {
     }
     expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, null, false, suspension)).toBe(OPEN);
   });
+
+  it('never calls a given end withdrawn, even one it cannot read', async () => {
+    const { selectTemplate } = await import('./nostr/dm-sender.mjs');
+    const suspension = { ...SUSPENSION, length: null };
+    expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, null, true, suspension)).toBe(WITHDRAWN);
+    expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, '', true, suspension)).toBe(WITHDRAWN);
+    expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, 'not a date', true, suspension)).toBe(OPEN);
+    expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, null, 'true', suspension)).toBe(OPEN);
+  });
 });

@@ -109,6 +109,9 @@ export function formatEndTime(iso) {
   return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()} at ${hh}:${mm} UTC`;
 }
 
+// Whether the caller gave an end time at all, readable or not. A given end rules out a withdrawal.
+const isEndGiven = (endsAt) => endsAt !== undefined && endsAt !== null && endsAt !== '';
+
 const TEMPLATES = {
   PERMANENT_BAN: (reason, sha256, title, publishedAt) =>
     `${contentSubject(title)}${postedDate(publishedAt)} was removed because it was found to ${reason}.\n\nIf you believe this was a mistake, you can reply to this message to appeal.\n${contentLink(sha256)}\n${FOOTER}`,
@@ -144,7 +147,7 @@ const TEMPLATES = {
   // Not in COMPOSE_TEMPLATES, since a hand-composed message has neither.
   ACCOUNT_SUSPENSION_CHANGED: (_reason, _sha256, _title, _publishedAt, endsAt, endWithdrawn) => {
     // A given end is never a withdrawal: dated text if it parses, otherwise nothing.
-    const given = endsAt !== undefined && endsAt !== null && endsAt !== '';
+    const given = isEndGiven(endsAt);
     const when = given ? formatEndTime(endsAt) : null;
     const headline = given
       ? (when ? `Your suspension now ends on ${when}.` : null)
@@ -237,7 +240,9 @@ export function selectTemplate(action, reason, categories, sha256, title = null,
   // lines) must never be spliced into an account notice.
   if (typeof action === 'string' && action.startsWith('ACCOUNT_')) {
     if (action === 'ACCOUNT_SUSPENDED' && suspension) {
-      return buildSuspensionMessage(suspension, { endsText: formatEndTime(endsAt), endWithdrawn });
+      // As in ACCOUNT_SUSPENSION_CHANGED, a given end is never a withdrawal, even one that doesn't parse.
+      const withdrawn = !isEndGiven(endsAt) && endWithdrawn === true;
+      return buildSuspensionMessage(suspension, { endsText: formatEndTime(endsAt), endWithdrawn: withdrawn });
     }
     const accountTemplate = TEMPLATES[action];
     return accountTemplate ? accountTemplate(null, null, null, null, endsAt, endWithdrawn) : null;
