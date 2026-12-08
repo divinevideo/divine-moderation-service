@@ -2,9 +2,9 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //
 // ABOUTME: The suspension message sent when a moderator gave a reason: checks the request and builds the text
-// ABOUTME: Never put the moderator's note in an error or a log line; relay-manager logs our error bodies
+// ABOUTME: Keep the note out of operational logs and API errors. The sent message, including the note, is saved in dm_log.
 
-// Relay Manager holds a copy of the reasons, qualifiers, note rules and length limits.
+// Keep these request rules in sync with the Relay Manager caller (divinevideo/divine-relay-manager#468).
 const REASONS = {
   harassment_comments: 'because of harassment in comments',
   harassment_dms: 'because of harassment in DMs',

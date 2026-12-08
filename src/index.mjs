@@ -4754,8 +4754,8 @@ async function runMigration() {
             headers: { 'Content-Type': 'application/json' }
           });
         }
-        // Optional reason and note for a suspension; with none, the message is the
-        // same as before this field existed. Never log it or put it in an error.
+        // The optional suspension field changes the message. Keep the note out
+        // of operational logs and API errors. Sent DMs are saved in conversation history.
         let suspensionMessage = null;
         if (suspension !== undefined) {
           const parsed = action === 'ACCOUNT_SUSPENDED'
