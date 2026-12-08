@@ -9,6 +9,7 @@ import { hexToBytes } from '@noble/hashes/utils';
 import { getPublicKey } from 'nostr-tools/pure';
 import { logDm, computeConversationId } from './dm-store.mjs';
 import { parseRelayOverride, MAX_RELAYS } from './relay-override.mjs';
+import { buildSuspensionMessage } from './suspension-message.mjs';
 
 // Cache moderator keys per env object to avoid re-decoding
 const keyCache = new WeakMap();
@@ -224,16 +225,20 @@ const CATEGORY_TEMPLATES = {
  * @param {string|null} title - Content title for identification (e.g., "My cool video")
  * @param {string|null} publishedAt - ISO date when content was published
  * @param {string|null} endsAt - ISO-8601 suspension end; read only by ACCOUNT_SUSPENDED and ACCOUNT_SUSPENSION_CHANGED
- * @param {boolean} endWithdrawn - ACCOUNT_SUSPENSION_CHANGED only: say the suspension no longer has an end date (ignored when endsAt is given)
+ * @param {boolean} endWithdrawn - ACCOUNT_SUSPENSION_CHANGED, or ACCOUNT_SUSPENDED with suspension: say the suspension no longer has an end date (ignored when endsAt is given)
+ * @param {Object|null} suspension - ACCOUNT_SUSPENDED only: parseSuspension's result; replaces the template's text
  * @returns {string|null} Message text, or null if action has no template or its template has
  *   nothing to say (ACCOUNT_SUSPENSION_CHANGED without a valid endsAt or a withdrawal)
  */
-export function selectTemplate(action, reason, categories, sha256, title = null, publishedAt = null, endsAt = null, endWithdrawn = false) {
+export function selectTemplate(action, reason, categories, sha256, title = null, publishedAt = null, endsAt = null, endWithdrawn = false, suspension = null) {
   // Account-level actions (ACCOUNT_BANNED / ACCOUNT_SUSPENDED /
   // ACCOUNT_SUSPENSION_CHANGED / ACCOUNT_RESTORED) are not content-specific:
   // they take no category, and category `extra` text (e.g. self-harm crisis
   // lines) must never be spliced into an account notice.
   if (typeof action === 'string' && action.startsWith('ACCOUNT_')) {
+    if (action === 'ACCOUNT_SUSPENDED' && suspension) {
+      return buildSuspensionMessage(suspension, { endsText: formatEndTime(endsAt), endWithdrawn });
+    }
     const accountTemplate = TEMPLATES[action];
     return accountTemplate ? accountTemplate(null, null, null, null, endsAt, endWithdrawn) : null;
   }
@@ -720,11 +725,12 @@ function publishToSingleRelay(event, relayUrl, env) {
  * @param {string} [options.title] - Content title
  * @param {string} [options.publishedAt] - ISO date when content was published
  * @param {string} [options.endsAt] - ISO-8601 suspension end (ACCOUNT_SUSPENDED, ACCOUNT_SUSPENSION_CHANGED)
- * @param {boolean} [options.endDateWithdrawn] - ACCOUNT_SUSPENSION_CHANGED: the suspension no longer has an end date
+ * @param {boolean} [options.endDateWithdrawn] - the suspension no longer has an end date (ACCOUNT_SUSPENSION_CHANGED, or ACCOUNT_SUSPENDED with options.suspension)
+ * @param {Object} [options.suspension] - ACCOUNT_SUSPENDED: parseSuspension's result, for the message that gives a reason
  * @returns {Promise<{ sent: boolean, reason?: string }>}
  */
 export async function sendModerationDM(recipientPubkey, sha256, action, reason, env, ctx, options = {}) {
-  const { categories = null, title = null, publishedAt = null, endsAt = null, endDateWithdrawn = false } = options || {};
+  const { categories = null, title = null, publishedAt = null, endsAt = null, endDateWithdrawn = false, suspension = null } = options || {};
   try {
     // Validate inputs
     if (!recipientPubkey || typeof recipientPubkey !== 'string') {
@@ -746,7 +752,7 @@ export async function sendModerationDM(recipientPubkey, sha256, action, reason, 
     }
 
     // Build message: prefer category-specific template, fall back to generic
-    const message = selectTemplate(action, reason, categories, sha256, title, publishedAt, endsAt, endDateWithdrawn);
+    const message = selectTemplate(action, reason, categories, sha256, title, publishedAt, endsAt, endDateWithdrawn, suspension);
     if (!message) {
       // A known action can still build nothing: ACCOUNT_SUSPENSION_CHANGED has
       // no message without a parseable endsAt or an endDateWithdrawn.

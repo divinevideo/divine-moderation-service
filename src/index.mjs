@@ -46,6 +46,7 @@ import { handleSyncDelete } from './creator-delete/sync-endpoint.mjs';
 import { handleStatusQuery } from './creator-delete/status-endpoint.mjs';
 import { runCreatorDeleteCron } from './creator-delete/cron.mjs';
 import { sendModeratorReply, sendCommunityStrikeWarning, getCommunityStrikeWarningMessage, getModeratorKeys, parseIsoInstant } from './nostr/dm-sender.mjs';
+import { parseSuspension } from './nostr/suspension-message.mjs';
 import { runCommunityLabelSweep } from './community-labels/sweep.mjs';
 import { isEnabled as communityLabelsEnabled, SINCE_POLL_LIMIT as COMMUNITY_SINCE_POLL_LIMIT } from './community-labels/config.mjs';
 import { isDivineIdentity } from './community-labels/identity.mjs';
@@ -4716,7 +4717,7 @@ async function runMigration() {
         }
         // A JSON null has no fields, so it fails the recipientPubkey check
         // instead of throwing while being destructured.
-        const { recipientPubkey, action, reason, sha256, eventId, endsAt, endDateWithdrawn } = body ?? {};
+        const { recipientPubkey, action, reason, sha256, eventId, endsAt, endDateWithdrawn, suspension } = body ?? {};
 
         if (!isValidPubkey(recipientPubkey)) {
           return new Response(JSON.stringify({ error: 'Valid recipientPubkey (64-char hex) required' }), {
@@ -4753,6 +4754,23 @@ async function runMigration() {
             headers: { 'Content-Type': 'application/json' }
           });
         }
+        // Optional reason and note for a suspension; with none, the message is the
+        // same as before this field existed. Never log it or put it in an error.
+        let suspensionMessage = null;
+        if (suspension !== undefined) {
+          const parsed = action === 'ACCOUNT_SUSPENDED'
+            ? parseSuspension(suspension, { hasEndsAt })
+            : { error: 'suspension is only valid for ACCOUNT_SUSPENDED' };
+          if (parsed.error) {
+            return new Response(JSON.stringify({ error: parsed.error }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json' }
+            });
+          }
+          suspensionMessage = parsed.suspension;
+        }
+        // Tells the caller this version read the reason and note: an older one ignores them.
+        const suspensionMarker = suspensionMessage ? { suspension_message: true } : {};
         // Optional "this suspension no longer has an end date" signal. A bad use is a
         // caller bug, so it is refused loudly rather than ignored: a withdrawal that
         // is silently dropped leaves the person with the old date.
@@ -4764,7 +4782,7 @@ async function runMigration() {
           });
         }
         const withdrawsEnd = endDateWithdrawn === true;
-        if (withdrawsEnd && action !== 'ACCOUNT_SUSPENSION_CHANGED') {
+        if (withdrawsEnd && action !== 'ACCOUNT_SUSPENSION_CHANGED' && !suspensionMessage) {
           return new Response(JSON.stringify({ error: 'endDateWithdrawn is only valid for ACCOUNT_SUSPENSION_CHANGED' }), {
             status: 400,
             headers: { 'Content-Type': 'application/json' }
@@ -4787,7 +4805,7 @@ async function runMigration() {
 
         if (!env.NOSTR_PRIVATE_KEY) {
           console.warn('[API] /api/v1/notify called but NOSTR_PRIVATE_KEY not configured');
-          return new Response(JSON.stringify({ success: true, dm_sent: false, reason: 'DM sending not configured' }), {
+          return new Response(JSON.stringify({ success: true, dm_sent: false, reason: 'DM sending not configured', ...suspensionMarker }), {
             headers: { 'Content-Type': 'application/json' }
           });
         }
@@ -4800,16 +4818,20 @@ async function runMigration() {
           reason || null,
           env,
           null,
-          forwardEndsAt ? { endsAt } : withdrawsEnd ? { endDateWithdrawn: true } : {}
+          {
+            ...(forwardEndsAt ? { endsAt } : withdrawsEnd ? { endDateWithdrawn: true } : {}),
+            ...(suspensionMessage ? { suspension: suspensionMessage } : {})
+          }
         );
 
         const authSource = authSourceFromVerification(verification);
-        console.log(`[API] /api/v1/notify: action=${action} recipient=${recipientPubkey.substring(0, 16)}... dm_sent=${dmResult.sent} ends_at_present=${hasEndsAt} end_date_withdrawn=${withdrawsEnd} (auth: ${authSource})${eventId ? ` eventId=${eventId}` : ''}`);
+        console.log(`[API] /api/v1/notify: action=${action} recipient=${recipientPubkey.substring(0, 16)}... dm_sent=${dmResult.sent} ends_at_present=${hasEndsAt} end_date_withdrawn=${withdrawsEnd} suspension_message=${suspensionMessage !== null} (auth: ${authSource})${eventId ? ` eventId=${eventId}` : ''}`);
 
         return new Response(JSON.stringify({
           success: true,
           dm_sent: dmResult.sent,
-          reason: dmResult.reason || null
+          reason: dmResult.reason || null,
+          ...suspensionMarker
         }), {
           headers: { 'Content-Type': 'application/json' }
         });
