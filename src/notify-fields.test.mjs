@@ -38,6 +38,9 @@ describe('checkNoticeFields refuses what notify refuses, with the same text', ()
   it('reports a bad suspension before a bad endDateWithdrawn', () => {
     expect(checkNoticeFields({ action: 'ACCOUNT_SUSPENDED', suspension: 'x', endDateWithdrawn: 'yes' })).toEqual({ error: 'suspension must be an object' });
   });
+  it('reports a withdrawal on the wrong action before a withdrawal with endsAt', () => {
+    expect(checkNoticeFields({ action: 'ACCOUNT_SUSPENDED', endsAt: END, endDateWithdrawn: true })).toEqual({ error: 'endDateWithdrawn is only valid for ACCOUNT_SUSPENSION_CHANGED' });
+  });
 });
 
 describe('checkNoticeFields accepts what notify accepts', () => {
