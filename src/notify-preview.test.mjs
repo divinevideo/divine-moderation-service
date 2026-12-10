@@ -432,6 +432,18 @@ describe('POST /api/v1/notify/preview never logs the note', () => {
     expect(noteLines()).toEqual([]);
   });
 
+  it('answers 500 rather than an empty 200 when the renderer returns no text', async () => {
+    const request = new Request('http://localhost/api/v1/notify/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(suspended({ reason: 'harassment_comments', note: NOTE }))
+    });
+    const response = await handleNotifyPreview(request, createEnv(), { render: () => undefined });
+    expect(response.status).toBe(500);
+    expect(JSON.parse(await response.text())).toEqual({ error: 'preview failed' });
+    expect(previewLines()).toEqual(['[API] /api/v1/notify/preview: preview 500 TypeError']);
+  });
+
   it.each([
     ['a one-word note fragment', 'invented', 'Error'],
     ['a custom class name', 'SuspensionError', 'Error'],
