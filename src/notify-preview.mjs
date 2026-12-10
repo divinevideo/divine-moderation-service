@@ -1,0 +1,82 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// ABOUTME: POST /api/v1/notify/preview: the ACCOUNT_SUSPENDED text /api/v1/notify would send, without sending it
+// ABOUTME: Sends, stores and reads nothing. The body holds a moderator's note, so no log line or error carries a field.
+
+import { authenticateApiRequest, apiUnauthorizedResponse } from './auth-api.mjs';
+import { selectTemplate } from './nostr/dm-sender.mjs';
+import { checkNoticeFields } from './notify-fields.mjs';
+
+/** Largest body accepted, in bytes. The raw note cap (2,000 UTF-16 units) fits well under it, even escaped. */
+export const MAX_PREVIEW_BODY = 16384;
+
+const LOG_PREFIX = '[API] /api/v1/notify/preview:';
+
+function answer(status, data, headers = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...headers }
+  });
+}
+
+function refuse(status, error) {
+  console.log(`${LOG_PREFIX} preview ${status}`);
+  return answer(status, { error });
+}
+
+// A thrown error's name is normally its class, but code can set it to anything, the note included.
+function safeErrorName(error) {
+  const name = error?.name;
+  return typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) ? name : 'Error';
+}
+
+/**
+ * @param {Request} request
+ * @param {Object} env
+ * @param {{ render?: typeof selectTemplate }} [options] - tests only: replace the renderer
+ * @returns {Promise<Response>} 200 { text }, or 400/401/413/500 { error }
+ */
+export async function handleNotifyPreview(request, env, { render = selectTemplate } = {}) {
+  const verification = await authenticateApiRequest(request, env);
+  if (!verification.valid) {
+    console.log(`${LOG_PREFIX} preview 401 (${verification.error})`);
+    return apiUnauthorizedResponse(verification);
+  }
+
+  try {
+    // Refuse a declared oversize body before reading it, and an undeclared one before parsing it.
+    const declared = Number(request.headers.get('Content-Length'));
+    if (declared > MAX_PREVIEW_BODY) return refuse(413, 'body too large');
+    const bytes = await request.arrayBuffer();
+    if (bytes.byteLength > MAX_PREVIEW_BODY) return refuse(413, 'body too large');
+
+    let body;
+    try {
+      body = JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+      return refuse(400, 'Invalid JSON body'); // notify's text
+    }
+    // JSON null has no fields, so it fails the action check instead of throwing here.
+    const { action, endsAt, endDateWithdrawn, suspension } = body ?? {};
+    // Only the message with a reason is previewed: any other template is refused, not rendered.
+    if (action !== 'ACCOUNT_SUSPENDED') return refuse(400, 'action must be ACCOUNT_SUSPENDED');
+    if (suspension === undefined) return refuse(400, 'suspension required');
+
+    // The checks notify runs, so a body accepted here is one notify accepts.
+    const checked = checkNoticeFields({ action, endsAt, endDateWithdrawn, suspension });
+    if (checked.error) return refuse(400, checked.error);
+
+    // The call sendModerationDM makes, whose result it wraps and sends unchanged.
+    const text = render('ACCOUNT_SUSPENDED', null, null, null, null, null, checked.hasEndsAt ? endsAt : null, checked.withdrawsEnd, checked.suspension);
+    if (typeof text !== 'string') throw new TypeError('renderer returned no text');
+
+    console.log(`${LOG_PREFIX} preview ok`);
+    // The answer holds the note: keep it out of caches.
+    return answer(200, { text }, { 'Cache-Control': 'no-store' });
+  } catch (error) {
+    // Name only: unlike notify's catch, never the message, which could quote the note.
+    console.error(`${LOG_PREFIX} preview 500 ${safeErrorName(error)}`);
+    return answer(500, { error: 'preview failed' });
+  }
+}

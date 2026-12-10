@@ -47,6 +47,7 @@ import { handleStatusQuery } from './creator-delete/status-endpoint.mjs';
 import { runCreatorDeleteCron } from './creator-delete/cron.mjs';
 import { sendModeratorReply, sendCommunityStrikeWarning, getCommunityStrikeWarningMessage, getModeratorKeys } from './nostr/dm-sender.mjs';
 import { checkNoticeFields } from './notify-fields.mjs';
+import { handleNotifyPreview } from './notify-preview.mjs';
 import { runCommunityLabelSweep } from './community-labels/sweep.mjs';
 import { isEnabled as communityLabelsEnabled, SINCE_POLL_LIMIT as COMMUNITY_SINCE_POLL_LIMIT } from './community-labels/config.mjs';
 import { isDivineIdentity } from './community-labels/identity.mjs';
@@ -2011,6 +2012,12 @@ export default {
         return corsResponse(new Response(null, { status: 204 }));
       }
       return handlePublicCheckResult(url, env);
+    }
+
+    // API: Preview the ACCOUNT_SUSPENDED message /api/v1/notify would send, sending nothing.
+    // Routed before the table setup below so it never touches D1. Auth: as /api/v1/notify.
+    if (url.pathname === '/api/v1/notify/preview' && request.method === 'POST') {
+      return handleNotifyPreview(request, env);
     }
 
     await initUploaderEnforcementTable(env.BLOSSOM_DB);
