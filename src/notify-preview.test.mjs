@@ -335,7 +335,7 @@ describe('POST /api/v1/notify/preview size limit', () => {
     expect(cancelled).toBe(true);
   });
 
-  it('never refuses a body notify accepts: a full raw note of characters JSON must escape', async () => {
+  it('fits the largest note notify accepts: a full raw note of characters JSON must escape', async () => {
     // 2,000 UTF-16 units is the raw note cap; each \u0007 is escaped to six bytes.
     const fields = suspended({ reason: 'harassment_comments', banWarning: true, qualifier: 'follows_earlier', note: '\u0007'.repeat(2000), length: week }, timed);
     expect(new TextEncoder().encode(JSON.stringify(fields)).length).toBeGreaterThan(12000);

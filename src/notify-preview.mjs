@@ -8,7 +8,10 @@ import { authenticateApiRequest, apiUnauthorizedResponse } from './auth-api.mjs'
 import { selectTemplate } from './nostr/dm-sender.mjs';
 import { checkNoticeFields } from './notify-fields.mjs';
 
-/** Largest body accepted, in bytes. The raw note cap (2,000 UTF-16 units) fits well under it, even escaped. */
+/**
+ * Largest body accepted, in bytes. The raw note cap (2,000 UTF-16 units) fits well under it, even escaped.
+ * Notify has no cap, so a body padded past this (extra fields, a very long endsAt) is refused only here.
+ */
 export const MAX_PREVIEW_BODY = 16384;
 
 const LOG_PREFIX = '[API] /api/v1/notify/preview:';
@@ -105,7 +108,8 @@ export async function handleNotifyPreview(request, env, { render = selectTemplat
     // Without a suspension it is the older message with no reason, exactly as notify sends it.
     if (action !== 'ACCOUNT_SUSPENDED') return refuse(400, 'action must be ACCOUNT_SUSPENDED');
 
-    // The checks notify runs, so a body accepted here is one notify accepts.
+    // Notify's end-date and suspension checks, so these fields pass or fail here as they do there.
+    // Notify also checks the recipient, which a preview does not take.
     const checked = checkNoticeFields({ action, endsAt, endDateWithdrawn, suspension });
     if (checked.error) return refuse(400, checked.error);
 

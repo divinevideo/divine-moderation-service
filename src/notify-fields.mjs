@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //
 // ABOUTME: The end-date and suspension checks of /api/v1/notify, shared with /api/v1/notify/preview
-// ABOUTME: One copy, so a body the preview accepts is one notify accepts, refused with the same 400 text
+// ABOUTME: One copy, so both routes accept and refuse these fields alike, with the same 400 text
 
 import { parseIsoInstant } from './nostr/dm-sender.mjs';
 import { parseSuspension } from './nostr/suspension-message.mjs';
