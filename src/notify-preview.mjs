@@ -59,9 +59,9 @@ export async function handleNotifyPreview(request, env, { render = selectTemplat
     }
     // JSON null has no fields, so it fails the action check instead of throwing here.
     const { action, endsAt, endDateWithdrawn, suspension } = body ?? {};
-    // Only the message with a reason is previewed: any other template is refused, not rendered.
+    // Only the suspension notice is previewed: any other template is refused, not rendered.
+    // Without a suspension it is the older message with no reason, exactly as notify sends it.
     if (action !== 'ACCOUNT_SUSPENDED') return refuse(400, 'action must be ACCOUNT_SUSPENDED');
-    if (suspension === undefined) return refuse(400, 'suspension required');
 
     // The checks notify runs, so a body accepted here is one notify accepts.
     const checked = checkNoticeFields({ action, endsAt, endDateWithdrawn, suspension });

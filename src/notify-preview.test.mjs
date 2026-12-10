@@ -122,6 +122,10 @@ const PREVIEW_CASES = [
   ['a one-hour length', suspended({ reason: 'harassment_dms', length: { value: 1, unit: 'hours' } }, timed)],
   ['a withdrawn end date', suspended({ reason: 'harassment_comments', qualifier: 'follows_earlier' }, { endDateWithdrawn: true })],
   ['no end, explicit nulls', suspended({ reason: 'harassment_comments', note: NOTE }, { endsAt: null, endDateWithdrawn: false })],
+  // Without a suspension, notify sends the older message with no reason, and so does the preview.
+  ['no suspension, open-ended', { action: 'ACCOUNT_SUSPENDED' }],
+  ['no suspension, timed', { action: 'ACCOUNT_SUSPENDED', endsAt: END }],
+  ['no suspension, explicit nulls', { action: 'ACCOUNT_SUSPENDED', endsAt: null, endDateWithdrawn: false }],
 ];
 
 describe('POST /api/v1/notify/preview returns the message notify sends', () => {
@@ -154,6 +158,8 @@ describe('POST /api/v1/notify/preview refuses what notify refuses', () => {
     ['a note over the cap', suspended({ reason: 'harassment_comments', note: `${NOTE} ${'x'.repeat(500)}` })],
     ['a note that is not text', suspended({ reason: 'harassment_comments', note: 42 })],
     ['a length out of range', suspended({ reason: 'harassment_comments', length: { value: 366, unit: 'days' } }, timed)],
+    ['an endsAt that does not parse, without a suspension', { action: 'ACCOUNT_SUSPENDED', endsAt: 'next week' }],
+    ['a withdrawal without a suspension', { action: 'ACCOUNT_SUSPENDED', endDateWithdrawn: true }],
   ];
 
   it.each(SAME_REFUSALS)('refuses %s with the same 400', async (_name, fields) => {
@@ -184,11 +190,6 @@ describe('POST /api/v1/notify/preview refuses what notify refuses', () => {
     expect(JSON.parse((await preview('null')).body)).toEqual({ error: 'action must be ACCOUNT_SUSPENDED' });
   });
 
-  it('refuses a missing suspension rather than render the message without a reason', async () => {
-    const response = await preview({ action: 'ACCOUNT_SUSPENDED' });
-    expect(response.status).toBe(400);
-    expect(JSON.parse(response.body)).toEqual({ error: 'suspension required' });
-  });
 });
 
 describe('POST /api/v1/notify/preview has no side effects', () => {
