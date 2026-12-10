@@ -244,6 +244,33 @@ describe('POST /api/v1/notify/preview has no side effects', () => {
   });
 });
 
+describe('POST /api/v1/notify/preview routing', () => {
+  const body = JSON.stringify(suspended({ reason: 'harassment_comments' }));
+  const withToken = { method: 'POST', body, headers: { Authorization: 'Bearer test-service-token' } };
+  const send = (url, init) => worker.fetch(new Request(url, init), createEnv());
+
+  it('answers on the API host', async () => {
+    const response = await send('https://moderation-api.divine.video/api/v1/notify/preview', withToken);
+    expect(response.status).toBe(200);
+    expect(JSON.parse(await response.text()).text).toContain('harassment in comments');
+  });
+
+  // fetch's host checks run before the route, so no other host serves the preview, even with a valid token.
+  it.each([
+    ['a workers.dev host', 'https://divine-moderation-service.protestnet.workers.dev'],
+    ['the admin host', 'https://moderation.admin.divine.video'],
+  ])('answers 404 on %s', async (_name, origin) => {
+    const response = await send(`${origin}/api/v1/notify/preview`, withToken);
+    expect(response.status).toBe(404);
+    expect(previewLines()).toEqual([]);
+  });
+
+  it('leaves a GET to the routes after it', async () => {
+    await send('http://localhost/api/v1/notify/preview');
+    expect(previewLines()).toEqual([]);
+  });
+});
+
 describe('POST /api/v1/notify/preview auth', () => {
   const fields = suspended({ reason: 'harassment_comments' });
 
