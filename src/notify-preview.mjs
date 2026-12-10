@@ -86,7 +86,8 @@ export async function handleNotifyPreview(request, env, { render = selectTemplat
 
     let body;
     try {
-      body = JSON.parse(new TextDecoder().decode(bytes));
+      // Keep a leading byte-order mark, as notify's request.json() does, so JSON.parse refuses it there and here.
+      body = JSON.parse(new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes));
     } catch {
       return refuse(400, 'Invalid JSON body'); // notify's text
     }

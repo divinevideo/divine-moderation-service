@@ -179,6 +179,17 @@ describe('POST /api/v1/notify/preview refuses what notify refuses', () => {
     expect(JSON.parse(fromPreview.body)).toEqual({ error: 'Invalid JSON body' });
   });
 
+  it('refuses a body that starts with a byte-order mark, as notify does', async () => {
+    // notify's request.json() keeps a leading BOM, so JSON.parse refuses the body there.
+    const body = String.fromCodePoint(0xfeff) + JSON.stringify({ recipientPubkey: PK, ...suspended({ reason: 'harassment_comments' }) });
+    const fromNotify = await post('/api/v1/notify', body);
+    const fromPreview = await preview(body);
+    expect(fromNotify.status).toBe(400);
+    expect(fromPreview.status).toBe(400);
+    expect(fromPreview.body).toBe(fromNotify.body);
+    expect(published).toHaveLength(0);
+  });
+
   it('refuses another action rather than render its template', async () => {
     const response = await preview({ action: 'ACCOUNT_RESTORED', suspension: { reason: 'harassment_comments' } });
     expect(response.status).toBe(400);
