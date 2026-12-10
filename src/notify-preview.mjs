@@ -51,10 +51,13 @@ async function readCapped(request, max) {
   return bytes;
 }
 
-// A thrown error's name is normally its class, but code can set it to anything, the note included.
+// A thrown error's name is normally its class, but code can set it to anything, the note
+// included. Only these built-in names are logged; anything else is logged as Error.
+const LOGGED_ERROR_NAMES = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError']);
+
 function safeErrorName(error) {
   const name = error?.name;
-  return typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) ? name : 'Error';
+  return LOGGED_ERROR_NAMES.has(name) ? name : 'Error';
 }
 
 /**

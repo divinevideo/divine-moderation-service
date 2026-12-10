@@ -330,6 +330,25 @@ describe('POST /api/v1/notify/preview never logs the note', () => {
     expect(noteLines()).toEqual([]);
   });
 
+  it.each([
+    ['a one-word note fragment', 'invented', 'Error'],
+    ['a custom class name', 'SuspensionError', 'Error'],
+    ['RangeError', 'RangeError', 'RangeError'],
+    ['SyntaxError', 'SyntaxError', 'SyntaxError'],
+  ])('logs an error named %s only if it is a known class', async (_label, name, logged) => {
+    const request = new Request('http://localhost/api/v1/notify/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(suspended({ reason: 'harassment_comments', note: NOTE }))
+    });
+    const error = new Error('boom');
+    error.name = name;
+    const response = await handleNotifyPreview(request, createEnv(), { render: () => { throw error; } });
+    expect(response.status).toBe(500);
+    expect(previewLines()).toEqual([`[API] /api/v1/notify/preview: preview 500 ${logged}`]);
+    expect(noteLines()).toEqual([]);
+  });
+
   it('logs no note when a thrown error carries it in its name', async () => {
     const request = new Request('http://localhost/api/v1/notify/preview', {
       method: 'POST',
