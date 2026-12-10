@@ -282,6 +282,23 @@ describe('POST /api/v1/notify/preview size limit', () => {
     expect(pulled).toBeLessThan(MAX_BODY + 64 * CHUNK);
   });
 
+  it('cancels a streamed body once it passes 16 KB, so the sender stops', async () => {
+    let cancelled = false;
+    const stream = new ReadableStream({
+      pull(controller) { controller.enqueue(new Uint8Array(1024).fill(0x20)); },
+      cancel() { cancelled = true; }
+    });
+    const request = new Request('http://localhost/api/v1/notify/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: stream,
+      duplex: 'half'
+    });
+    const response = await worker.fetch(request, createEnv());
+    expect(response.status).toBe(413);
+    expect(cancelled).toBe(true);
+  });
+
   it('never refuses a body notify accepts: a full raw note of characters JSON must escape', async () => {
     // 2,000 UTF-16 units is the raw note cap; each \u0007 is escaped to six bytes.
     const fields = suspended({ reason: 'harassment_comments', banWarning: true, qualifier: 'follows_earlier', note: '\u0007'.repeat(2000), length: week }, timed);
