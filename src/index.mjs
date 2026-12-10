@@ -45,8 +45,8 @@ import { notifyBlossom } from './blossom-client.mjs';
 import { handleSyncDelete } from './creator-delete/sync-endpoint.mjs';
 import { handleStatusQuery } from './creator-delete/status-endpoint.mjs';
 import { runCreatorDeleteCron } from './creator-delete/cron.mjs';
-import { sendModeratorReply, sendCommunityStrikeWarning, getCommunityStrikeWarningMessage, getModeratorKeys, parseIsoInstant } from './nostr/dm-sender.mjs';
-import { parseSuspension } from './nostr/suspension-message.mjs';
+import { sendModeratorReply, sendCommunityStrikeWarning, getCommunityStrikeWarningMessage, getModeratorKeys } from './nostr/dm-sender.mjs';
+import { checkNoticeFields } from './notify-fields.mjs';
 import { runCommunityLabelSweep } from './community-labels/sweep.mjs';
 import { isEnabled as communityLabelsEnabled, SINCE_POLL_LIMIT as COMMUNITY_SINCE_POLL_LIMIT } from './community-labels/config.mjs';
 import { isDivineIdentity } from './community-labels/identity.mjs';
@@ -4743,63 +4743,17 @@ async function runMigration() {
           });
         }
 
-        // Optional suspension end time. Refuse a bad value rather than send a
-        // message with a wrong date or none: relay-manager always sends a valid
-        // ISO-8601 instant, so a 400 is a caller bug and shows in its logs.
-        // JSON null counts as absent (an open-ended suspension has no end).
-        const hasEndsAt = endsAt !== undefined && endsAt !== null;
-        if (hasEndsAt && parseIsoInstant(endsAt) === null) {
-          return new Response(JSON.stringify({ error: 'endsAt must be an ISO-8601 date-time with a zone (Z or an offset like -05:00), e.g. 2026-11-24T14:00:00Z' }), {
+        // One copy of these checks, shared with /api/v1/notify/preview.
+        const checked = checkNoticeFields({ action, endsAt, endDateWithdrawn, suspension });
+        if (checked.error) {
+          return new Response(JSON.stringify({ error: checked.error }), {
             status: 400,
             headers: { 'Content-Type': 'application/json' }
           });
         }
-        // The optional suspension field changes the message. Keep the note out
-        // of operational logs and API errors. Sent DMs are saved in conversation history.
-        let suspensionMessage = null;
-        if (suspension !== undefined) {
-          const parsed = action === 'ACCOUNT_SUSPENDED'
-            ? parseSuspension(suspension, { hasEndsAt })
-            : { error: 'suspension is only valid for ACCOUNT_SUSPENDED' };
-          if (parsed.error) {
-            return new Response(JSON.stringify({ error: parsed.error }), {
-              status: 400,
-              headers: { 'Content-Type': 'application/json' }
-            });
-          }
-          suspensionMessage = parsed.suspension;
-        }
+        const { hasEndsAt, withdrawsEnd, suspension: suspensionMessage } = checked;
         // Tells the caller this version read the reason and note: an older one ignores them.
         const suspensionMarker = suspensionMessage ? { suspension_message: true } : {};
-        // Optional "this suspension no longer has an end date" signal. A bad use is a
-        // caller bug, so it is refused loudly rather than ignored: a withdrawal that
-        // is silently dropped leaves the person with the old date.
-        // Deliberately stricter than endsAt, where null means absent: a null here is a 400.
-        if (endDateWithdrawn !== undefined && typeof endDateWithdrawn !== 'boolean') {
-          return new Response(JSON.stringify({ error: 'endDateWithdrawn must be true or false' }), {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' }
-          });
-        }
-        const withdrawsEnd = endDateWithdrawn === true;
-        if (withdrawsEnd && action !== 'ACCOUNT_SUSPENSION_CHANGED' && !suspensionMessage) {
-          return new Response(JSON.stringify({ error: 'endDateWithdrawn is only valid for ACCOUNT_SUSPENSION_CHANGED' }), {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' }
-          });
-        }
-        if (withdrawsEnd && hasEndsAt) {
-          return new Response(JSON.stringify({ error: 'endDateWithdrawn cannot be combined with endsAt' }), {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' }
-          });
-        }
-        if (action === 'ACCOUNT_SUSPENSION_CHANGED' && !hasEndsAt && !withdrawsEnd) {
-          return new Response(JSON.stringify({ error: 'endsAt or endDateWithdrawn required for ACCOUNT_SUSPENSION_CHANGED' }), {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' }
-          });
-        }
         // Only the suspension messages read an end time.
         const forwardEndsAt = hasEndsAt && (action === 'ACCOUNT_SUSPENDED' || action === 'ACCOUNT_SUSPENSION_CHANGED');
 
