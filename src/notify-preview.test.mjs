@@ -179,6 +179,15 @@ describe('POST /api/v1/notify/preview refuses what notify refuses', () => {
     expect(JSON.parse(fromPreview.body)).toEqual({ error: 'Invalid JSON body' });
   });
 
+  it('refuses a POST with no body with notify\'s 400', async () => {
+    const empty = (path) => worker.fetch(new Request(`http://localhost${path}`, { method: 'POST' }), createEnv());
+    const fromNotify = await empty('/api/v1/notify');
+    const fromPreview = await empty('/api/v1/notify/preview');
+    expect(fromNotify.status).toBe(400);
+    expect(fromPreview.status).toBe(400);
+    expect(await fromPreview.text()).toBe(await fromNotify.text());
+  });
+
   it('refuses a body that starts with a byte-order mark, as notify does', async () => {
     // notify's request.json() keeps a leading BOM, so JSON.parse refuses the body there.
     const body = String.fromCodePoint(0xfeff) + JSON.stringify({ recipientPubkey: PK, ...suspended({ reason: 'harassment_comments' }) });
