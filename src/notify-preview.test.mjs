@@ -258,6 +258,30 @@ describe('POST /api/v1/notify/preview size limit', () => {
     expect(JSON.parse(response.body).text).toContain('harassment in comments');
   });
 
+  it('stops reading a streamed body with no Content-Length once it passes 16 KB', async () => {
+    const CHUNK = 1024;
+    const TOTAL = 1024 * 1024;
+    let pulled = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (pulled >= TOTAL) { controller.close(); return; }
+        pulled += CHUNK;
+        controller.enqueue(new Uint8Array(CHUNK).fill(0x20));
+      }
+    });
+    const request = new Request('http://localhost/api/v1/notify/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: stream,
+      duplex: 'half'
+    });
+    expect(request.headers.get('Content-Length')).toBeNull();
+    const response = await worker.fetch(request, createEnv());
+    expect(response.status).toBe(413);
+    // A little read-ahead is fine; reading the whole megabyte is not.
+    expect(pulled).toBeLessThan(MAX_BODY + 64 * CHUNK);
+  });
+
   it('refuses early when Content-Length says the body is too large', async () => {
     const request = new Request('http://localhost/api/v1/notify/preview', {
       method: 'POST',

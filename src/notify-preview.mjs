@@ -25,6 +25,32 @@ function refuse(status, error) {
   return answer(status, { error });
 }
 
+// Read the body, stopping as soon as it passes the cap, so a body sent without a
+// Content-Length is never read in full first. Returns null when it is too large.
+async function readCapped(request, max) {
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
 // A thrown error's name is normally its class, but code can set it to anything, the note included.
 function safeErrorName(error) {
   const name = error?.name;
@@ -45,11 +71,11 @@ export async function handleNotifyPreview(request, env, { render = selectTemplat
   }
 
   try {
-    // Refuse a declared oversize body before reading it, and an undeclared one before parsing it.
+    // Refuse a declared oversize body before reading it, and any other once it passes the cap.
     const declared = Number(request.headers.get('Content-Length'));
     if (declared > MAX_PREVIEW_BODY) return refuse(413, 'body too large');
-    const bytes = await request.arrayBuffer();
-    if (bytes.byteLength > MAX_PREVIEW_BODY) return refuse(413, 'body too large');
+    const bytes = await readCapped(request, MAX_PREVIEW_BODY);
+    if (bytes === null) return refuse(413, 'body too large');
 
     let body;
     try {
