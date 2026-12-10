@@ -25,8 +25,12 @@ function refuse(status, error) {
   return answer(status, { error });
 }
 
+// Returned by readCapped when the body stream fails partway, as when the client goes away.
+const UNREADABLE = Symbol('unreadable body');
+
 // Read the body, stopping as soon as it passes the cap, so a body sent without a
-// Content-Length is never read in full first. Returns null when it is too large.
+// Content-Length is never read in full first. Returns null when it is too large,
+// and UNREADABLE when the stream fails.
 async function readCapped(request, max) {
   if (!request.body) return new Uint8Array(0);
   const reader = request.body.getReader();
@@ -43,6 +47,8 @@ async function readCapped(request, max) {
       }
       chunks.push(value);
     }
+  } catch {
+    return UNREADABLE;
   } finally {
     reader.releaseLock();
   }
@@ -83,6 +89,8 @@ export async function handleNotifyPreview(request, env, { render = selectTemplat
     if (declared > MAX_PREVIEW_BODY) return refuse(413, 'body too large');
     const bytes = await readCapped(request, MAX_PREVIEW_BODY);
     if (bytes === null) return refuse(413, 'body too large');
+    // The caller's fault, not a server error: notify answers a body it cannot read the same way.
+    if (bytes === UNREADABLE) return refuse(400, 'Invalid JSON body');
 
     let body;
     try {

@@ -190,6 +190,31 @@ describe('POST /api/v1/notify/preview refuses what notify refuses', () => {
     expect(published).toHaveLength(0);
   });
 
+  it('refuses a body whose stream fails partway with notify\'s 400, and logs no server error', async () => {
+    // As when the client goes away mid-upload: the caller's fault, not a 500.
+    let pulls = 0;
+    const request = new Request('http://localhost/api/v1/notify/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: new ReadableStream({
+        pull(controller) {
+          pulls += 1;
+          if (pulls === 1) controller.enqueue(new TextEncoder().encode('{"action":"ACCOUNT_SUSPENDED",'));
+          else controller.error(new TypeError('client went away'));
+        }
+      }),
+      duplex: 'half'
+    });
+    const fromPreview = await worker.fetch(request, createEnv());
+    // Notify's request.json() catch answers a stream that fails exactly as it answers JSON that
+    // does not parse. It is not sent this stream: in workerd that leaves an unhandled rejection.
+    const fromNotify = await post('/api/v1/notify', '{"action":');
+    expect(fromNotify.status).toBe(400);
+    expect(fromPreview.status).toBe(400);
+    expect(await fromPreview.text()).toBe(fromNotify.body);
+    expect(previewLines()).toEqual(['[API] /api/v1/notify/preview: preview 400']);
+  });
+
   it('refuses another action rather than render its template', async () => {
     const response = await preview({ action: 'ACCOUNT_RESTORED', suspension: { reason: 'harassment_comments' } });
     expect(response.status).toBe(400);
