@@ -149,6 +149,22 @@ describe('POST /api/v1/notify account notices without suspension', () => {
     expect(sentTexts()).toEqual([text]);
     expect(logged).toEqual([text]);
   });
+
+  it('gives the same answer when no signing key is set', async () => {
+    expect(await suspend({}, { NOSTR_PRIVATE_KEY: undefined }))
+      .toEqual({ status: 200, body: '{"success":true,"dm_sent":false,"reason":"DM sending not configured"}' });
+  });
+
+  it('gives the same answer when no relay takes the message', async () => {
+    relayAccepts = false;
+    expect(await suspend({})).toEqual({ status: 200, body: '{"success":true,"dm_sent":false,"reason":"All relay publishes failed"}' });
+  });
+
+  it('still refuses endDateWithdrawn with ACCOUNT_SUSPENDED', async () => {
+    expect(await suspend({ endDateWithdrawn: true }))
+      .toEqual({ status: 400, body: '{"error":"endDateWithdrawn is only valid for ACCOUNT_SUSPENSION_CHANGED"}' });
+    expect(published).toEqual([]);
+  });
 });
 
 describe('POST /api/v1/notify content notices without suspension are unchanged', () => {
@@ -166,22 +182,6 @@ describe('POST /api/v1/notify content notices without suspension are unchanged',
     expect(await notify(fields)).toEqual({ status: 200, body: SENT });
     expect(sentTexts()).toEqual([text]);
     expect(logged).toEqual([text]);
-  });
-
-  it('gives the same answer when no signing key is set', async () => {
-    expect(await suspend({}, { NOSTR_PRIVATE_KEY: undefined }))
-      .toEqual({ status: 200, body: '{"success":true,"dm_sent":false,"reason":"DM sending not configured"}' });
-  });
-
-  it('gives the same answer when no relay takes the message', async () => {
-    relayAccepts = false;
-    expect(await suspend({})).toEqual({ status: 200, body: '{"success":true,"dm_sent":false,"reason":"All relay publishes failed"}' });
-  });
-
-  it('still refuses endDateWithdrawn with ACCOUNT_SUSPENDED', async () => {
-    expect(await suspend({ endDateWithdrawn: true }))
-      .toEqual({ status: 400, body: '{"error":"endDateWithdrawn is only valid for ACCOUNT_SUSPENSION_CHANGED"}' });
-    expect(published).toEqual([]);
   });
 });
 
