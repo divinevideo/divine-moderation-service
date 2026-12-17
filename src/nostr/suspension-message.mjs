@@ -28,18 +28,15 @@ const CONTACT_ROUTE = 'go to Settings > Help & About Divine > Support Center in 
 const SIGN_OFF = 'Thank you,\nThe Divine Team';
 
 /**
- * An account notice in the suspension message's voice: greeting, headline with the
- * guideline links, contact line, sign-off.
+ * Render an account notice with the shared greeting, guideline links and closing.
  * @param {string} headline - the notice's own first sentence or sentences
- * @param {{ contested?: boolean }} [options] - false when nothing is being contested (a restore)
+ * @param {{ contested?: boolean, paragraphs?: (string|null)[] }} [options]
+ *   Set contested to false for a restoration. Extra paragraphs precede the contact line.
  * @returns {string}
  */
-export function accountNotice(headline, { contested = true } = {}) {
-  return ['Hi,', `${headline} ${GUIDELINES}`, contactLine(contested), SIGN_OFF].join('\n\n');
-}
-
-function contactLine(contested) {
-  return `If you have questions${contested ? ' or think this was a mistake' : ''}, ${CONTACT_ROUTE}`;
+export function accountNotice(headline, { contested = true, paragraphs = [] } = {}) {
+  const contact = `If you have questions${contested ? ' or think this was a mistake' : ''}, ${CONTACT_ROUTE}`;
+  return ['Hi,', `${headline} ${GUIDELINES}`, ...paragraphs, contact, SIGN_OFF].filter(Boolean).join('\n\n');
 }
 
 /** Longest note allowed, in Unicode code points, after cleaning. */
@@ -141,7 +138,6 @@ export function buildSuspensionMessage({ reason, qualifier, banWarning, note, le
   const headline = [
     `Your Divine account has been suspended${length ? ` for ${lengthText(length)}` : ''} ${REASONS[reason]}.`,
     qualifier && QUALIFIERS[qualifier],
-    GUIDELINES,
   ];
   const ending = [
     endsText ? `Your account will be restored on ${endsText}.` : endWithdrawn && 'Your suspension no longer has a set end date.',
@@ -149,12 +145,9 @@ export function buildSuspensionMessage({ reason, qualifier, banWarning, note, le
     // "Before you return" would imply a return date.
     endsText ? 'Please read the guidelines before you return to Divine.' : 'Please take the time to read the guidelines.',
   ];
-  return [
-    'Hi,',
-    headline.filter(Boolean).join(' '),
-    note && `A note from our moderation team:\n${note}`,
+  const paragraphs = [
+    note ? `A note from our moderation team:\n${note}` : null,
     ending.filter(Boolean).join(' '),
-    contactLine(true),
-    SIGN_OFF,
-  ].filter(Boolean).join('\n\n');
+  ];
+  return accountNotice(headline.filter(Boolean).join(' '), { paragraphs });
 }
