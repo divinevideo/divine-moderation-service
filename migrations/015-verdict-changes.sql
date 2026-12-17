@@ -1,3 +1,12 @@
+-- The triggers below write to moderation_verdict_changes inside each insert
+-- into moderation_results and each change to its action, so a missing log
+-- table fails those writes, bans included. To roll this back, drop both
+-- triggers before the table:
+--   DROP TRIGGER IF EXISTS moderation_verdict_changes_insert
+--   DROP TRIGGER IF EXISTS moderation_verdict_changes_update
+--   DROP TABLE IF EXISTS moderation_verdict_changes
+-- Re-creating the table restarts seq at 1, behind any consumer cursor, so
+-- reset funnelcake's blocked-media-feed cursor to 0 after re-creating it.
 CREATE TABLE IF NOT EXISTS moderation_verdict_changes (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   sha256 TEXT NOT NULL,
