@@ -203,6 +203,7 @@ describe('GET /api/v1/verdict-changes', () => {
       const response = await getChanges('', { db });
 
       expect(response.status).toBe(500);
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
     });
   });
 
@@ -342,6 +343,25 @@ describe('GET /api/v1/verdict-changes', () => {
         expect(response.status).toBe(200);
         expect(response.headers.get('Cache-Control')).toBe('no-store');
         expect(response.headers.get('Content-Type')).toContain('application/json');
+      }
+    });
+
+    it('sends Cache-Control: no-store on every auth failure', async () => {
+      const unconfigured = await worker.fetch(
+        new Request(`${API_BASE}/api/v1/verdict-changes`, {
+          headers: { Authorization: `Bearer ${TOKEN}` },
+        }),
+        workerEnv({ SERVICE_API_TOKEN: '', API_BEARER_TOKEN: '', MODERATION_API_KEY: '' }),
+      );
+      const cases = [
+        [await getChanges('', { token: null }), 401],
+        [await getChanges('', { token: 'wrong-token' }), 403],
+        [unconfigured, 500],
+      ];
+
+      for (const [response, status] of cases) {
+        expect(response.status).toBe(status);
+        expect(response.headers.get('Cache-Control'), `the ${status} response`).toBe('no-store');
       }
     });
   });

@@ -4636,7 +4636,11 @@ async function runMigration() {
     // API: Verdict changes funnelcake's media gate polls. Auth: as /api/v1/status.
     if (url.pathname === '/api/v1/verdict-changes' && request.method === 'GET') {
       const authError = verifyLegacyBearerAuth(request, env);
-      if (authError) return corsResponse(authError);
+      if (authError) {
+        const response = corsResponse(authError);
+        response.headers.set('Cache-Control', 'no-store');
+        return response;
+      }
 
       try {
         return corsResponse(await handleVerdictChanges(url, env));
