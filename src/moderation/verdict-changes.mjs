@@ -83,6 +83,20 @@ export async function handleVerdictChanges(url, env) {
     throw error;
   }
 
+  // An empty page is normal at the end of the log, but not past it. A cursor
+  // beyond the highest seq means the log restarted behind the consumer (it was
+  // re-created, or the database was restored to an earlier point), and paging
+  // on would skip every change until seq caught up. Saying so makes the
+  // consumer stop instead. Anything that prunes the log must keep its newest row.
+  if (rows.length === 0) {
+    const { max_seq: maxSeq } = await env.BLOSSOM_DB.prepare(
+      'SELECT COALESCE(MAX(seq), 0) AS max_seq FROM moderation_verdict_changes',
+    ).first();
+    if (after > maxSeq) {
+      return jsonResponse(409, { error: 'cursor_ahead_of_log', max_seq: maxSeq });
+    }
+  }
+
   const changes = rows.map((row) => ({
     seq: row.seq,
     sha256: row.sha256,

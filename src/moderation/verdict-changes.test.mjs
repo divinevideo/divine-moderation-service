@@ -33,6 +33,17 @@ async function getChanges(query = '', { token = TOKEN, db } = {}) {
   );
 }
 
+// The rollback the migration's header describes: both triggers, then the table.
+async function rollBackChangeLog() {
+  for (const statement of [
+    'DROP TRIGGER moderation_verdict_changes_insert',
+    'DROP TRIGGER moderation_verdict_changes_update',
+    'DROP TABLE moderation_verdict_changes',
+  ]) {
+    await env.BLOSSOM_DB.prepare(statement).run();
+  }
+}
+
 async function insertResult(sha256, action, scores = null) {
   await env.BLOSSOM_DB.prepare(
     'INSERT INTO moderation_results (sha256, action, scores) VALUES (?, ?, ?)',
@@ -245,6 +256,37 @@ describe('GET /api/v1/verdict-changes', () => {
       const body = await (await getChanges()).json();
 
       expect(body).toEqual({ changes: [], next_after: 0, has_more: false });
+    });
+
+    it('answers 409 when after is past the highest seq in the log', async () => {
+      const response = await getChanges('?after=10');
+
+      expect(response.status).toBe(409);
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      expect(response.headers.get('Content-Type')).toContain('application/json');
+      await expect(response.json()).resolves.toEqual({ error: 'cursor_ahead_of_log', max_seq: 3 });
+    });
+
+    it('answers 409 when after is past a re-created log with nothing to seed', async () => {
+      await rollBackChangeLog();
+      await env.BLOSSOM_DB.prepare('DELETE FROM moderation_results').run();
+      await applyVerdictChangesMigration(env.BLOSSOM_DB);
+
+      const response = await getChanges('?after=1');
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({ error: 'cursor_ahead_of_log', max_seq: 0 });
+    });
+
+    it('answers 409 to a cursor saved before the log was rolled back and re-applied', async () => {
+      await rollBackChangeLog();
+      await applyVerdictChangesMigration(env.BLOSSOM_DB);
+
+      // The re-seed restarts seq at 1 with the two blocking rows.
+      const response = await getChanges('?after=3');
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({ error: 'cursor_ahead_of_log', max_seq: 2 });
     });
   });
 
