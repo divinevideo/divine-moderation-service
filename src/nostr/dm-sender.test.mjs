@@ -884,7 +884,9 @@ describe('DM Sender - selectTemplate (Category-Specific)', () => {
 
   it('should never splice category extra (e.g. crisis lines) into account-level messages', () => {
     // Even if a caller passes a self_harm category, an account notice must not
-    // get the crisis-line `extra` injected.
+    // get the crisis-line `extra` injected. accountNotice text has no FOOTER for
+    // the splice to match, so this holds even without the ACCOUNT_ short-circuit;
+    // the next test is the one that fails if the short-circuit goes.
     const msg = selectTemplate('ACCOUNT_BANNED', null, '{"self_harm": 0.9}', null);
 
     expect(msg).toContain('Your account has been banned');
@@ -892,10 +894,12 @@ describe('DM Sender - selectTemplate (Category-Specific)', () => {
     expect(msg).not.toContain('988');
   });
 
-  it('applies the guard to ACCOUNT_SUSPENDED too (unchanged message, no crisis injection)', () => {
-    const msg = selectTemplate('ACCOUNT_SUSPENDED', null, '{"self_harm": 0.9}', null);
+  it('a categorised account notice still takes the account path, end time and all', () => {
+    // Without the ACCOUNT_ short-circuit the category path calls the template with
+    // no end time, so the date would vanish from the message.
+    const msg = selectTemplate('ACCOUNT_SUSPENDED', null, '{"self_harm": 0.9}', null, null, null, '2026-11-24T14:00:00.000Z');
 
-    expect(msg).toContain('Your account has been suspended');
+    expect(msg).toContain('Your account has been suspended until Tuesday 24 November 2026 at 14:00 UTC');
     expect(msg).not.toContain('crisis');
     expect(msg).not.toContain('988');
   });

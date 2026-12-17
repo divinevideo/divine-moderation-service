@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //
 // ABOUTME: Tests /api/v1/notify with a suspension reason, from the request to the decrypted message
-// ABOUTME: Also pins every message sent without one, so the new field changes nothing until it is used
+// ABOUTME: Also pins every message sent without one: content notices as before, account notices in the shared voice (#258)
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { unwrapEvent } from 'nostr-tools/nip17';
