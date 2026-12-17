@@ -124,20 +124,39 @@ afterEach(() => {
 const SENT = '{"success":true,"dm_sent":true,"reason":null}';
 const SENT_MARKED = '{"success":true,"dm_sent":true,"reason":null,"suspension_message":true}';
 
-describe('POST /api/v1/notify without suspension is unchanged', () => {
-  const FOOTER = 'Learn more about our content policies: divine.video/terms | about.divine.video/faqs/ | divine.video/support';
-  const APPEAL = 'If you believe this was a mistake, you can reply to this message to appeal.';
-  const SUSPENDED = `Your account has been suspended for violating Divine's content policies.\n\n${APPEAL}\n\n${FOOTER}`;
+// Account notices sent without the suspension field speak in the same voice as the
+// suspension message (#258): the same guideline links, Contact Support line and sign-off.
+// No "reply to this message", which not every suspended person can do.
+describe('POST /api/v1/notify account notices without suspension', () => {
+  const GUIDELINES = "You can read more about what's expected of the Divine community in our community guidelines: divine.video/safety and divine.video/terms.";
+  const CONTACT = 'If you have questions or think this was a mistake, go to Settings > Help & About Divine > Support Center in the Divine app and tap Contact Support, or visit divine.video/support.';
+  const SIGN_OFF = 'Thank you,\nThe Divine Team';
+  const notice = (headline, contact = CONTACT) => `Hi,\n\n${headline} ${GUIDELINES}\n\n${contact}\n\n${SIGN_OFF}`;
+  const SUSPENDED = notice("Your account has been suspended for violating Divine's content policies.");
 
-  // Literal copies of what was sent before the suspension field existed, odd report texts included.
   it.each([
     [{ action: 'ACCOUNT_SUSPENDED' }, SUSPENDED],
     [{ action: 'ACCOUNT_SUSPENDED', reason: 'harassment_dms', endsAt: null, endDateWithdrawn: false }, SUSPENDED],
-    [{ action: 'ACCOUNT_SUSPENDED', endsAt: END }, `Your account has been suspended until Tuesday 24 November 2026 at 14:00 UTC for violating Divine's content policies.\n\n${APPEAL}\n\n${FOOTER}`],
-    [{ action: 'ACCOUNT_SUSPENSION_CHANGED', endsAt: END }, `Your suspension now ends on Tuesday 24 November 2026 at 14:00 UTC.\n\n${APPEAL}\n\n${FOOTER}`],
-    [{ action: 'ACCOUNT_SUSPENSION_CHANGED', endDateWithdrawn: true }, `Your account is suspended and no longer has a set end date.\n\n${APPEAL}\n\n${FOOTER}`],
-    [{ action: 'ACCOUNT_BANNED' }, `Your account has been banned for violating Divine's content policies. This is a permanent action.\n\n${APPEAL}\n\n${FOOTER}`],
-    [{ action: 'ACCOUNT_RESTORED' }, `Your account has been restored and you can use Divine again.\n\n${FOOTER}`],
+    [{ action: 'ACCOUNT_SUSPENDED', endsAt: END }, notice("Your account has been suspended until Tuesday 24 November 2026 at 14:00 UTC for violating Divine's content policies.")],
+    [{ action: 'ACCOUNT_SUSPENSION_CHANGED', endsAt: END }, notice('Your suspension now ends on Tuesday 24 November 2026 at 14:00 UTC.')],
+    [{ action: 'ACCOUNT_SUSPENSION_CHANGED', endDateWithdrawn: true }, notice('Your account is suspended and no longer has a set end date.')],
+    [{ action: 'ACCOUNT_BANNED' }, notice("Your account has been banned for violating Divine's content policies. This is a permanent action.")],
+    // Nothing is being contested when an account comes back, so no "think this was a mistake".
+    [{ action: 'ACCOUNT_RESTORED' }, notice('Your account has been restored and you can use Divine again.',
+      'If you have questions, go to Settings > Help & About Divine > Support Center in the Divine app and tap Contact Support, or visit divine.video/support.')],
+  ])('%j', async (fields, text) => {
+    expect(await notify(fields)).toEqual({ status: 200, body: SENT });
+    expect(sentTexts()).toEqual([text]);
+    expect(logged).toEqual([text]);
+  });
+});
+
+describe('POST /api/v1/notify content notices without suspension are unchanged', () => {
+  const FOOTER = 'Learn more about our content policies: divine.video/terms | about.divine.video/faqs/ | divine.video/support';
+  const APPEAL = 'If you believe this was a mistake, you can reply to this message to appeal.';
+
+  // Literal copies of what was sent before the suspension field existed, odd report texts included.
+  it.each([
     [{ action: 'PERMANENT_BAN' }, `Your content was removed because it was found to violate Divine's content policies.\n\n${APPEAL}\n\n\n${FOOTER}`],
     [{ action: 'AGE_RESTRICTED' }, `Your content has been age-restricted because it was found to contain material that may not be suitable for all audiences. It's still available, but only visible to viewers who have confirmed their age.\n\n\n${FOOTER}`],
     [{ action: 'QUARANTINE' }, `Your content is currently under review by our moderation team. A human moderator will take a look within 24 hours and either restore it or contact you with next steps.\n\nUntil then, the video is hidden from public feeds but still visible to you via the direct link below or from your profile when you're signed in. If you'd like to provide context, you can reply to this message.\n\n\n${FOOTER}`],
