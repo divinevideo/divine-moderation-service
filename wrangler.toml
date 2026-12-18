@@ -251,6 +251,25 @@ DM_INBOX_PUBLISH_ENABLED = "true"
 # Relay used to fetch creator kind 5 delete events and target video events.
 CREATOR_DELETE_RELAY_URL = "wss://relay.divine.video"
 
+# Zendesk DM alerts (#244): typed creator replies become Zendesk tickets. See
+# docs/superpowers/specs/2026-11-30-zendesk-dm-alerts-design.md. Ships OFF.
+# Every change here is a PR and a deploy: CF rejects a secret shadowing a
+# deployed [vars] name, so `wrangler secret put` cannot override these. The
+# Zendesk secrets (ZENDESK_DM_SUBDOMAIN, ZENDESK_DM_EMAIL,
+# ZENDESK_DM_API_TOKEN) are bound only in the go-live PR. ZENDESK_DM_COPY_TEXT
+# stays "false" until Legal agrees. ZENDESK_DM_ALERTS is off | test | on;
+# test only handles the pubkeys in ZENDESK_DM_TEST_PUBKEYS (comma-separated hex).
+# The Zendesk ids (ZENDESK_DM_GROUP_ID, ZENDESK_DM_FORM_ID,
+# ZENDESK_DM_FIELD_PUBKEY, ZENDESK_DM_FIELD_NPUB, ZENDESK_DM_FIELD_CATEGORY,
+# ZENDESK_DM_FIELD_ISSUE) are worker secrets set with `wrangler secret put` at
+# go-live, never [vars]: a secret cannot share a name with a [vars] entry, and
+# they describe the Zendesk account, which stays out of this public repository.
+# Until they are set, delivery and solving refuse to run.
+ZENDESK_DM_ALERTS = "off"
+ZENDESK_DM_TEST_PUBKEYS = ""
+ZENDESK_DM_COPY_TEXT = "false"
+MESSAGES_ADMIN_URL = "https://moderation.admin.divine.video"
+
 # dm_log one-year retention sweep (Trust & Safety decision, PR #219,
 # 2026-09-14: Charlie, Mike, Aleysha -- "One year it is!"). Off by default:
 # nobody has run the production sizing query yet (divine-mobile#7850).
