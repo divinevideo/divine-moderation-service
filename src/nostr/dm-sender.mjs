@@ -9,7 +9,7 @@ import { hexToBytes } from '@noble/hashes/utils';
 import { getPublicKey } from 'nostr-tools/pure';
 import { logDm, computeConversationId } from './dm-store.mjs';
 import { parseRelayOverride, MAX_RELAYS } from './relay-override.mjs';
-import { buildSuspensionMessage } from './suspension-message.mjs';
+import { accountNotice, buildSuspensionMessage } from './suspension-message.mjs';
 
 // Cache moderator keys per env object to avoid re-decoding
 const keyCache = new WeakMap();
@@ -129,11 +129,11 @@ const TEMPLATES = {
   // Account-level suspension — no content link, not content-specific.
   // Used by relay-manager when banning a user's pubkey.
   // Account templates take the end time as their 5th parameter. getMessageForAction
-  // passes only 4, so it keeps today's wording; without a parseable end time the
-  // text is unchanged from before timed suspensions.
+  // passes only 4, so it gets the undated wording, as does an end time that doesn't parse.
+  // Every account notice closes like the suspension message (accountNotice, #258).
   ACCOUNT_SUSPENDED: (_reason, _sha256, _title, _publishedAt, endsAt) => {
     const when = endsAt ? formatEndTime(endsAt) : null;
-    return `Your account has been suspended${when ? ` until ${when}` : ''} for violating Divine's content policies.\n\nIf you believe this was a mistake, you can reply to this message to appeal.\n\n${FOOTER}`;
+    return accountNotice(`Your account has been suspended${when ? ` until ${when}` : ''} for violating Divine's content policies.`);
   },
 
   // A running suspension's end time changed, or was withdrawn. Either needs a parseable
@@ -152,20 +152,18 @@ const TEMPLATES = {
     const headline = given
       ? (when ? `Your suspension now ends on ${when}.` : null)
       : endWithdrawn === true ? 'Your account is suspended and no longer has a set end date.' : null;
-    return headline
-      ? `${headline}\n\nIf you believe this was a mistake, you can reply to this message to appeal.\n\n${FOOTER}`
-      : null;
+    return headline ? accountNotice(headline) : null;
   },
 
   // Account-level permanent ban: no content link, not content-specific.
   // Distinct from ACCOUNT_SUSPENDED: signals the action is permanent.
   ACCOUNT_BANNED: () =>
-    `Your account has been banned for violating Divine's content policies. This is a permanent action.\n\nIf you believe this was a mistake, you can reply to this message to appeal.\n\n${FOOTER}`,
+    accountNotice("Your account has been banned for violating Divine's content policies. This is a permanent action."),
 
-  // Account-level restoration: no content link, no appeal prompt.
+  // Account-level restoration: no content link, and nothing to contest.
   // Sent when a previously suspended/banned account is reinstated.
   ACCOUNT_RESTORED: () =>
-    `Your account has been restored and you can use Divine again.\n\n${FOOTER}`,
+    accountNotice('Your account has been restored and you can use Divine again.', { contested: false }),
 
   REPORT_OUTCOME_ACTION: (outcome, sha256, title, publishedAt, reportedAt) =>
     `Thanks for your report. We've reviewed ${contentSubject(title, 'the reported content')}${postedDate(publishedAt)} and it has been ${outcome}.${reportedAt ? ` You reported this content on ${formatDate(reportedAt)}.` : ''}\n${contentLink(sha256)}\nIf you have questions, you can reply to this message.\n\n${FOOTER}`,
