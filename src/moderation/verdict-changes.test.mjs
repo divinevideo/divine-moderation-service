@@ -44,6 +44,20 @@ async function rollBackChangeLog() {
   }
 }
 
+// BLOSSOM_DB, except that the handler's highest-seq read (the only SQL with
+// MAX(seq)) runs `first(sql)` instead. Every other statement goes to D1.
+function dbWithHighestSeqRead(first) {
+  return new Proxy(env.BLOSSOM_DB, {
+    get(target, prop) {
+      if (prop === 'prepare') {
+        return (sql) => (sql.includes('MAX(seq)') ? { first: () => first(sql) } : target.prepare(sql));
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
 async function insertResult(sha256, action, scores = null) {
   await env.BLOSSOM_DB.prepare(
     'INSERT INTO moderation_results (sha256, action, scores) VALUES (?, ?, ?)',
@@ -179,6 +193,35 @@ describe('GET /api/v1/verdict-changes', () => {
       expect(response.status).toBe(503);
       expect(response.headers.get('Cache-Control')).toBe('no-store');
       await expect(response.json()).resolves.toEqual({ error: 'verdict_changes_unavailable' });
+    });
+
+    it('answers 503 when the log disappears between the page and its highest seq', async () => {
+      let rolledBack = false;
+      // The page query has already come back empty. Roll the log back before
+      // the second read runs, as an operator rollback could.
+      const db = dbWithHighestSeqRead(async (sql) => {
+        await rollBackChangeLog();
+        rolledBack = true;
+        return env.BLOSSOM_DB.prepare(sql).first();
+      });
+
+      const response = await getChanges('?after=10', { db });
+
+      expect(rolledBack).toBe(true);
+      expect(response.status).toBe(503);
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      await expect(response.json()).resolves.toEqual({ error: 'verdict_changes_unavailable' });
+    });
+
+    it('answers 500 when the highest-seq read fails for another reason', async () => {
+      const db = dbWithHighestSeqRead(async () => {
+        throw new Error('D1_ERROR: database is locked');
+      });
+
+      const response = await getChanges('?after=10', { db });
+
+      expect(response.status).toBe(500);
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
     });
 
     it('lets any other D1 error through to the 500 path', async () => {
