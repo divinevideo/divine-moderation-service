@@ -1765,6 +1765,9 @@ async function handleLegacyStatus(sha256, env) {
 
 const MAX_BULK_CHECK_RESULTS = 50;
 
+// Public, unauthenticated shape. It never carries reviewed_by: a moderator
+// action through Cloudflare Access stores it as `user:<email>`, so the column
+// identifies moderators. Authenticated routes (/api/v1/decisions, admin) keep it.
 function formatPublicCheckResult(sha256, d1Result) {
   if (!d1Result) {
     return {
@@ -1791,7 +1794,6 @@ function formatPublicCheckResult(sha256, d1Result) {
     categories: d1Result.categories ? JSON.parse(d1Result.categories) : null,
     videoseal: parseMaybeJson(d1Result.videoseal, null),
     moderated_at: d1Result.moderated_at,
-    reviewed_by: d1Result.reviewed_by,
     reviewed_at: d1Result.reviewed_at
   };
 }
@@ -1804,7 +1806,7 @@ async function handlePublicCheckResult(url, env) {
 
   const sha256 = rawSha256.toLowerCase();
   const d1Result = await env.BLOSSOM_DB.prepare(`
-    SELECT sha256, action, provider, scores, categories, moderated_at, reviewed_by, reviewed_at, videoseal
+    SELECT sha256, action, provider, scores, categories, moderated_at, reviewed_at, videoseal
     FROM moderation_results
     WHERE sha256 = ?
   `).bind(sha256).first();
@@ -1865,7 +1867,7 @@ async function handlePublicCheckResults(request, url, env) {
   const { hashes } = parsed;
   const placeholders = hashes.map(() => '?').join(', ');
   const queryResult = await env.BLOSSOM_DB.prepare(`
-    SELECT sha256, action, provider, scores, categories, moderated_at, reviewed_by, reviewed_at, videoseal
+    SELECT sha256, action, provider, scores, categories, moderated_at, reviewed_at, videoseal
     FROM moderation_results
     WHERE sha256 IN (${placeholders})
   `).bind(...hashes).all();

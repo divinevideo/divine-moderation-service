@@ -26,6 +26,7 @@ import {
   parseIsoInstant,
 } from './dm-sender.mjs';
 import { isContained, parseRelayOverride } from './relay-override.mjs';
+import { buildSuspensionMessage, parseSuspension } from './suspension-message.mjs';
 import { createMockKV, guardRelayPublishes } from '../test/helpers.mjs';
 
 // No test in this file may publish to a real relay (see guardRelayPublishes).
@@ -146,7 +147,8 @@ describe('DM Sender - Message Templates', () => {
   it('should produce account suspension message without content reference', () => {
     const message = getMessageForAction('ACCOUNT_SUSPENDED');
     expect(message).toContain('Your account has been suspended');
-    expect(message).toContain('reply to this message to appeal');
+    expect(message).toContain('tap Contact Support');
+    expect(message).not.toContain('reply to this message');
     expect(message).not.toContain('divine.video/video/');
     expect(message).not.toContain('Your content');
   });
@@ -155,7 +157,8 @@ describe('DM Sender - Message Templates', () => {
     const message = getMessageForAction('ACCOUNT_BANNED');
     expect(message).toContain('Your account has been banned');
     expect(message).toContain('This is a permanent action');
-    expect(message).toContain('reply to this message to appeal');
+    expect(message).toContain('tap Contact Support');
+    expect(message).not.toContain('reply to this message');
     expect(message).not.toContain('divine.video/video/');
     expect(message).not.toContain('Your content');
   });
@@ -164,7 +167,9 @@ describe('DM Sender - Message Templates', () => {
     const message = getMessageForAction('ACCOUNT_RESTORED');
     expect(message).toContain('Your account has been restored');
     expect(message).toContain('use Divine again');
-    expect(message).not.toContain('reply to this message to appeal');
+    expect(message).toContain('tap Contact Support');
+    expect(message).not.toContain('think this was a mistake');
+    expect(message).not.toContain('reply to this message');
     expect(message).not.toContain('divine.video/video/');
     expect(message).not.toContain('Your content');
   });
@@ -864,7 +869,8 @@ describe('DM Sender - selectTemplate (Category-Specific)', () => {
 
     expect(msg).toContain('Your account has been banned');
     expect(msg).toContain('permanent action');
-    expect(msg).toContain('reply to this message to appeal');
+    expect(msg).toContain('tap Contact Support');
+    expect(msg).not.toContain('reply to this message');
     expect(msg).not.toContain('divine.video/video/');
   });
 
@@ -878,7 +884,9 @@ describe('DM Sender - selectTemplate (Category-Specific)', () => {
 
   it('should never splice category extra (e.g. crisis lines) into account-level messages', () => {
     // Even if a caller passes a self_harm category, an account notice must not
-    // get the crisis-line `extra` injected.
+    // get the crisis-line `extra` injected. accountNotice text has no FOOTER for
+    // the splice to match, so this holds even without the ACCOUNT_ short-circuit;
+    // the next test is the one that fails if the short-circuit goes.
     const msg = selectTemplate('ACCOUNT_BANNED', null, '{"self_harm": 0.9}', null);
 
     expect(msg).toContain('Your account has been banned');
@@ -886,10 +894,12 @@ describe('DM Sender - selectTemplate (Category-Specific)', () => {
     expect(msg).not.toContain('988');
   });
 
-  it('applies the guard to ACCOUNT_SUSPENDED too (unchanged message, no crisis injection)', () => {
-    const msg = selectTemplate('ACCOUNT_SUSPENDED', null, '{"self_harm": 0.9}', null);
+  it('a categorised account notice still takes the account path, end time and all', () => {
+    // Without the ACCOUNT_ short-circuit the category path calls the template with
+    // no end time, so the date would vanish from the message.
+    const msg = selectTemplate('ACCOUNT_SUSPENDED', null, '{"self_harm": 0.9}', null, null, null, '2026-11-24T14:00:00.000Z');
 
-    expect(msg).toContain('Your account has been suspended');
+    expect(msg).toContain('Your account has been suspended until Tuesday 24 November 2026 at 14:00 UTC');
     expect(msg).not.toContain('crisis');
     expect(msg).not.toContain('988');
   });
@@ -1245,9 +1255,9 @@ describe('community-warning vs moderator-reply audit trail (#180)', () => {
 
 describe('timed suspension messages', () => {
   const END = '2026-11-24T14:00:00.000Z';
-  // Today's ACCOUNT_SUSPENDED text, captured verbatim from origin/main a50f782.
-  // A caller that sends no end time must keep getting exactly this.
-  const TODAY_SUSPENDED = "Your account has been suspended for violating Divine's content policies.\n\nIf you believe this was a mistake, you can reply to this message to appeal.\n\nLearn more about our content policies: divine.video/terms | about.divine.video/faqs/ | divine.video/support";
+  // ACCOUNT_SUSPENDED with no end time and no reason: the first sentence is unchanged
+  // since before timed suspensions; the rest matches the suspension message (#258).
+  const UNDATED_SUSPENDED = "Hi,\n\nYour account has been suspended for violating Divine's content policies. You can read more about what's expected of the Divine community in our community guidelines: divine.video/safety and divine.video/terms.\n\nIf you have questions or think this was a mistake, go to Settings > Help & About Divine > Support Center in the Divine app and tap Contact Support, or visit divine.video/support.\n\nThank you,\nThe Divine Team";
 
   it('formats an end time in UTC with the date written out', () => {
     expect(formatEndTime(END)).toBe('Tuesday 24 November 2026 at 14:00 UTC');
@@ -1329,23 +1339,23 @@ describe('timed suspension messages', () => {
   it('ACCOUNT_SUSPENDED states the end time when given', () => {
     const msg = selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, END);
     expect(msg).toContain('Your account has been suspended until Tuesday 24 November 2026 at 14:00 UTC for violating');
-    expect(msg).toContain('reply to this message to appeal');
+    expect(msg).toContain('tap Contact Support');
   });
 
-  it("ACCOUNT_SUSPENDED without an end time is byte-identical to today's message", () => {
-    expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null)).toBe(TODAY_SUSPENDED);
-    expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, null)).toBe(TODAY_SUSPENDED);
-    expect(getMessageForAction('ACCOUNT_SUSPENDED')).toBe(TODAY_SUSPENDED);
-    expect(renderComposeTemplate('ACCOUNT_SUSPENDED')).toBe(TODAY_SUSPENDED);
+  it('ACCOUNT_SUSPENDED without an end time sends the undated notice', () => {
+    expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null)).toBe(UNDATED_SUSPENDED);
+    expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, null)).toBe(UNDATED_SUSPENDED);
+    expect(getMessageForAction('ACCOUNT_SUSPENDED')).toBe(UNDATED_SUSPENDED);
+    expect(renderComposeTemplate('ACCOUNT_SUSPENDED')).toBe(UNDATED_SUSPENDED);
   });
 
-  it("ACCOUNT_SUSPENDED falls back to today's wording when the end time does not parse", () => {
-    expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, 'garbage')).toBe(TODAY_SUSPENDED);
+  it('ACCOUNT_SUSPENDED falls back to the undated notice when the end time does not parse', () => {
+    expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, 'garbage')).toBe(UNDATED_SUSPENDED);
   });
 
   it('ACCOUNT_SUSPENSION_CHANGED states the new end time', () => {
     const msg = selectTemplate('ACCOUNT_SUSPENSION_CHANGED', null, null, null, null, null, END);
-    expect(msg?.startsWith('Your suspension now ends on Tuesday 24 November 2026 at 14:00 UTC.')).toBe(true);
+    expect(msg?.startsWith('Hi,\n\nYour suspension now ends on Tuesday 24 November 2026 at 14:00 UTC.')).toBe(true);
     expect(msg).not.toContain('divine.video/video/');
   });
 
@@ -1357,7 +1367,7 @@ describe('timed suspension messages', () => {
 
   it('ACCOUNT_SUSPENSION_CHANGED withdraws the end date when asked, in the approved wording', () => {
     const msg = selectTemplate('ACCOUNT_SUSPENSION_CHANGED', null, null, null, null, null, null, true);
-    expect(msg).toBe("Your account is suspended and no longer has a set end date.\n\nIf you believe this was a mistake, you can reply to this message to appeal.\n\nLearn more about our content policies: divine.video/terms | about.divine.video/faqs/ | divine.video/support");
+    expect(msg).toBe("Hi,\n\nYour account is suspended and no longer has a set end date. You can read more about what's expected of the Divine community in our community guidelines: divine.video/safety and divine.video/terms.\n\nIf you have questions or think this was a mistake, go to Settings > Help & About Divine > Support Center in the Divine app and tap Contact Support, or visit divine.video/support.\n\nThank you,\nThe Divine Team");
   });
 
   it('a given but unparseable endsAt is never turned into a withdrawal', () => {
@@ -1370,7 +1380,7 @@ describe('timed suspension messages', () => {
   });
 
   it('only ACCOUNT_SUSPENSION_CHANGED reads the withdrawal flag', () => {
-    expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, null, true)).toBe(TODAY_SUSPENDED);
+    expect(selectTemplate('ACCOUNT_SUSPENDED', null, null, null, null, null, null, true)).toBe(UNDATED_SUSPENDED);
     expect(selectTemplate('ACCOUNT_RESTORED', null, null, null, null, null, null, true))
       .toBe(selectTemplate('ACCOUNT_RESTORED', null, null, null));
   });
@@ -1543,5 +1553,36 @@ describe('account notices are exempt from the DM rate limit', () => {
     const content = await sendModerationDM(recipient, 'c'.repeat(64), 'PERMANENT_BAN', 'test', env, null);
     expect(content).toEqual({ sent: false, reason: 'Rate limited' });
     expect(opened).toEqual(['ws://127.0.0.1:1']);
+  });
+});
+
+// #258: one voice across every account notice. The older notices close the same way as
+// the suspension message a moderator builds, so a wording change in one reaches all.
+describe('account notices share the suspension message closing', () => {
+  const closing = (text) => text.split('\n\n').slice(-2).join('\n\n');
+  const built = buildSuspensionMessage(
+    parseSuspension({ reason: 'harassment_comments' }, { hasEndsAt: false }).suspension,
+    { endsText: null, endWithdrawn: false },
+  );
+  const GUIDELINES = "You can read more about what's expected of the Divine community in our community guidelines: divine.video/safety and divine.video/terms.";
+
+  it.each([
+    ['ACCOUNT_SUSPENDED', []],
+    ['ACCOUNT_SUSPENDED', ['2026-11-24T14:00:00.000Z']],
+    ['ACCOUNT_SUSPENSION_CHANGED', ['2026-11-24T14:00:00.000Z']],
+    ['ACCOUNT_SUSPENSION_CHANGED', [null, true]],
+    ['ACCOUNT_BANNED', []],
+  ])('%s %j', (action, endArgs) => {
+    const msg = selectTemplate(action, null, null, null, null, null, ...endArgs);
+    expect(msg.startsWith('Hi,\n\n')).toBe(true);
+    expect(msg).toContain(GUIDELINES);
+    expect(closing(msg)).toBe(closing(built));
+  });
+
+  it('ACCOUNT_RESTORED keeps the route and sign-off but contests nothing', () => {
+    const msg = selectTemplate('ACCOUNT_RESTORED', null, null, null);
+    expect(msg.startsWith('Hi,\n\n')).toBe(true);
+    expect(msg).toContain(GUIDELINES);
+    expect(closing(msg)).toBe(closing(built).replace('If you have questions or think this was a mistake,', 'If you have questions,'));
   });
 });
