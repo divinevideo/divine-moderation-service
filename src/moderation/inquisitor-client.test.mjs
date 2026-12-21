@@ -181,6 +181,25 @@ describe('verifyC2pa', () => {
     expect(result.hasC2pa).toBe(false);
   });
 
+  it('returns state=unchecked when the inquisitor could not parse the asset', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(jsonResponse({
+      has_c2pa: false,
+      valid: false,
+      validation_state: 'error',
+      is_proofmode: false,
+      assertions: [],
+      actions: [],
+      ingredients: [],
+      verified_at: '2026-04-17T10:00:00Z',
+      error: 'asset could not be parsed',
+    }));
+
+    const result = await verifyC2pa({ url: VIDEO_URL, mimeType: 'video/mp4' }, env, { fetchFn });
+
+    expect(result.state).toBe('unchecked');
+    expect(result.error).toContain('asset could not be parsed');
+  });
+
   it('returns state=unchecked on network error without throwing', async () => {
     const fetchFn = vi.fn().mockRejectedValue(new Error('ECONNREFUSED'));
 

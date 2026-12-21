@@ -1009,6 +1009,36 @@ describe('Moderation Pipeline — C2PA / ProofMode review context', () => {
     expect(result.c2pa?.state).toBe('absent');
   });
 
+  it('checks an asset again that was cached as absent from its first 2 MB', async () => {
+    const sha256 = 'a'.repeat(64);
+    const stored = new Map([
+      [`c2pa:${sha256}`, JSON.stringify({ state: 'absent', validationState: 'error' })],
+    ]);
+    const env = {
+      ...baseEnv,
+      MODERATION_KV: {
+        get: async (key) => stored.get(key) ?? null,
+        put: async (key, value) => { stored.set(key, value); },
+      },
+    };
+    const mockFetch = buildMockFetch({
+      inquisitor: {
+        has_c2pa: true,
+        valid: true,
+        validation_state: 'trusted',
+        is_proofmode: false,
+        assertions: ['c2pa.hash.bmff.v3'],
+      },
+    });
+    const moderate = () => moderateVideo({ sha256, uploadedAt: Date.now() }, env, mockFetch);
+
+    expect((await moderate()).c2pa?.state).toBe('valid_c2pa');
+    expect((await moderate()).c2pa?.state).toBe('valid_c2pa');
+
+    const checks = mockFetch.mock.calls.filter(([url]) => String(url).includes('/verify'));
+    expect(checks).toHaveLength(1);
+  });
+
   it('skips inquisitor and routes to review when INQUISITOR_BASE_URL is not set', async () => {
     const envWithoutInquisitor = { ...baseEnv };
     delete envWithoutInquisitor.INQUISITOR_BASE_URL;
