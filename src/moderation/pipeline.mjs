@@ -13,7 +13,9 @@ import { verifyC2pa } from './inquisitor-client.mjs';
 import { shouldForceAIDetection } from './ai-detection-policy.mjs';
 
 const ARCHIVE_ORIGINAL_VINE_SOURCES = new Set(['archive-export', 'incident-backfill', 'sha-list']);
-const C2PA_CACHE_PREFIX = 'c2pa:';
+// v2: under the first prefix, assets over 2 MB were cached as having no C2PA
+// because the inquisitor only read their first 2 MB.
+const C2PA_CACHE_PREFIX = 'c2pa:v2:';
 const C2PA_CACHE_TTL = 30 * 86400;
 
 async function getCachedC2paOrVerify({ sha256, videoUrl, env, fetchFn }) {
