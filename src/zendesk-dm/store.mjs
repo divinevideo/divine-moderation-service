@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //
 // ABOUTME: D1 storage for the Zendesk DM alerts: outbox, conversation-to-ticket map and module state
-// ABOUTME: Created in code as well as in migrations/015-zendesk-dm.sql, because CI deploys without running migrations
+// ABOUTME: Created in code as well as in migrations/016-zendesk-dm.sql, because CI deploys without running migrations
 
 export const MAX_ATTEMPTS = 10;
 // How long a claimed row is held back from other runs. Above the cron interval
@@ -16,7 +16,7 @@ const ENQUEUE_CHUNK = 50;
 // Done outbox rows are kept this long.
 const DONE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
-// Same DDL as migrations/015-zendesk-dm.sql. Keep the two in step.
+// Same DDL as migrations/016-zendesk-dm.sql. Keep the two in step.
 const DDL = [
   `CREATE TABLE IF NOT EXISTS zendesk_dm_outbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

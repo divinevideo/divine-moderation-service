@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - Every new file starts with the repo's MPL header and two `// ABOUTME:` lines, like `src/moderation/private-report-intake.mjs`.
-- Zendesk logic lives only in `src/zendesk-dm/`. The only edits outside it: `src/index.mjs` (cron call, status route), `wrangler.toml` (`[vars]`), `migrations/015-zendesk-dm.sql`. No edits to `dm-reader.mjs`, `dm-store.mjs` or the Messages routes.
+- Zendesk logic lives only in `src/zendesk-dm/`. The only edits outside it: `src/index.mjs` (cron call, status route), `wrangler.toml` (`[vars]`), `migrations/016-zendesk-dm.sql`. No edits to `dm-reader.mjs`, `dm-store.mjs` or the Messages routes.
 - The module imports `TYPED_MESSAGE_CUTOFF` from `src/nostr/dm-store.mjs`; it never copies it. Typed row = `direction = 'incoming' AND message_type = 'creator_reply' AND created_at >= TYPED_MESSAGE_CUTOFF`.
 - Message text reaches Zendesk only when `ZENDESK_DM_COPY_TEXT` is exactly `"true"` (default `"false"`), and that is the only public comment the service ever posts. Never log message text or emails. Log prefix `[ZENDESK-DM]`.
 - Never update an existing Zendesk user. Create users with a plain `POST /users.json`, never `create_or_update`.
@@ -67,7 +67,7 @@ Reply in Messages. Replies posted here are not sent yet.
 
 **Files:**
 - Create: `src/zendesk-dm/store.mjs`
-- Create: `migrations/015-zendesk-dm.sql` (same DDL as the code)
+- Create: `migrations/016-zendesk-dm.sql` (same DDL as the code)
 - Test: `src/zendesk-dm/store.test.mjs`
 
 **Interfaces:**
