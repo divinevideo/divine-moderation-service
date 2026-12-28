@@ -10,6 +10,8 @@ import { applyForceProvider, shouldQueueHiveRecheck } from './moderation/report-
 import { publishToFaro, publishToContentRelay, publishLabelEvent, buildLabelEvent, publishPreparedLabelEvent, publishDmInboxRelayList } from './nostr/publisher.mjs';
 import { requireAuth, getAuthenticatedUser } from './admin/auth.mjs';
 import { getConfiguredBearerTokens, authenticateApiRequest, apiUnauthorizedResponse, authSourceFromVerification, verifyLegacyBearerAuth } from './auth-api.mjs';
+import { MODERATION_ACTIONS } from './moderation/actions.mjs';
+import { handleVerdictChanges } from './moderation/verdict-changes.mjs';
 import { isLocalHostname } from './request-host.mjs';
 import { fetchNostrEventBySha256, fetchNostrVideoEventsByDTag, parseVideoEventMetadata, fetchKind5EventsSince, fetchNostrEventById, fetchLabelEventsSince, fetchLabelEventsForVideo } from './nostr/relay-client.mjs';
 import { pollRelayForVideos, getLastPollTimestamp, setLastPollTimestamp, getPollingStatus } from './nostr/relay-poller.mjs';
@@ -86,7 +88,6 @@ const API_HOSTNAME = 'moderation-api.divine.video';
 // in relay-admin-transport.mjs. Override via env.RELAY_ADMIN_UI_URL for staging.
 const DEFAULT_RELAY_ADMIN_UI_URL = 'https://relay.admin.divine.video';
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
-const MODERATION_ACTIONS = ['SAFE', 'REVIEW', 'QUARANTINE', 'AGE_RESTRICTED', 'PERMANENT_BAN', 'DELETE'];
 const ADMIN_MODERATION_ACTIONS = MODERATION_ACTIONS.filter((action) => action !== 'DELETE');
 const VALID_MODERATION_ACTIONS = new Set(MODERATION_ACTIONS);
 
@@ -1764,6 +1765,9 @@ async function handleLegacyStatus(sha256, env) {
 
 const MAX_BULK_CHECK_RESULTS = 50;
 
+// Public, unauthenticated shape. It never carries reviewed_by: a moderator
+// action through Cloudflare Access stores it as `user:<email>`, so the column
+// identifies moderators. Authenticated routes (/api/v1/decisions, admin) keep it.
 function formatPublicCheckResult(sha256, d1Result) {
   if (!d1Result) {
     return {
@@ -1790,7 +1794,6 @@ function formatPublicCheckResult(sha256, d1Result) {
     categories: d1Result.categories ? JSON.parse(d1Result.categories) : null,
     videoseal: parseMaybeJson(d1Result.videoseal, null),
     moderated_at: d1Result.moderated_at,
-    reviewed_by: d1Result.reviewed_by,
     reviewed_at: d1Result.reviewed_at
   };
 }
@@ -1803,7 +1806,7 @@ async function handlePublicCheckResult(url, env) {
 
   const sha256 = rawSha256.toLowerCase();
   const d1Result = await env.BLOSSOM_DB.prepare(`
-    SELECT sha256, action, provider, scores, categories, moderated_at, reviewed_by, reviewed_at, videoseal
+    SELECT sha256, action, provider, scores, categories, moderated_at, reviewed_at, videoseal
     FROM moderation_results
     WHERE sha256 = ?
   `).bind(sha256).first();
@@ -1864,7 +1867,7 @@ async function handlePublicCheckResults(request, url, env) {
   const { hashes } = parsed;
   const placeholders = hashes.map(() => '?').join(', ');
   const queryResult = await env.BLOSSOM_DB.prepare(`
-    SELECT sha256, action, provider, scores, categories, moderated_at, reviewed_by, reviewed_at, videoseal
+    SELECT sha256, action, provider, scores, categories, moderated_at, reviewed_at, videoseal
     FROM moderation_results
     WHERE sha256 IN (${placeholders})
   `).bind(...hashes).all();
@@ -4646,6 +4649,23 @@ async function runMigration() {
         return corsResponse(await handleLegacyStatus(sha256, env));
       } catch (error) {
         console.error('[STATUS] Error:', error);
+        return corsResponse(jsonResponse(500, { error: error.message }));
+      }
+    }
+
+    // API: Verdict changes funnelcake's media gate polls. Auth: as /api/v1/status.
+    if (url.pathname === '/api/v1/verdict-changes' && request.method === 'GET') {
+      const authError = verifyLegacyBearerAuth(request, env);
+      if (authError) {
+        const response = corsResponse(authError);
+        response.headers.set('Cache-Control', 'no-store');
+        return response;
+      }
+
+      try {
+        return corsResponse(await handleVerdictChanges(url, env));
+      } catch (error) {
+        console.error('[VERDICT-CHANGES] Error:', error);
         return corsResponse(jsonResponse(500, { error: error.message }));
       }
     }

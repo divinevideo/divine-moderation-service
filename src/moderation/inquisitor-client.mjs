@@ -70,6 +70,12 @@ export async function verifyC2pa({ url, mimeType }, env, { fetchFn = fetch } = {
     }
 
     const data = await response.json();
+    // An asset the inquisitor could not parse is reported with has_c2pa=false,
+    // which says nothing about whether it carries a manifest.
+    if (data.validation_state === 'error') {
+      return uncheckedResult(`inquisitor could not check the asset: ${data.error || 'unknown error'}`);
+    }
+
     const hasC2pa = Boolean(data.has_c2pa);
     const valid = Boolean(data.valid);
     const isProofmode = Boolean(data.is_proofmode);

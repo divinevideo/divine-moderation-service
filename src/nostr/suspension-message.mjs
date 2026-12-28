@@ -1,7 +1,8 @@
 // This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
 // If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //
-// ABOUTME: The suspension message sent when a moderator gave a reason: checks the request and builds the text
+// ABOUTME: The suspension message sent when a moderator gave a reason: checks the request and builds the text.
+// ABOUTME: Also the greeting, guideline links, contact line and sign-off every account notice shares (accountNotice).
 // ABOUTME: Keep the note out of operational logs and API errors. The sent message, including the note, is saved in dm_log.
 
 // Keep these request rules in sync with the Relay Manager caller (divinevideo/divine-relay-manager#468).
@@ -18,6 +19,25 @@ const QUALIFIERS = {
 };
 
 const MAX_LENGTH = { hours: 365 * 24, days: 365 };
+
+// Shared by every account notice (#258), so the person hears one voice across the whole
+// suspension. The contact line names the in-app route, not "reply to this message",
+// which not every suspended person can do (support-trust-safety#264).
+const GUIDELINES = "You can read more about what's expected of the Divine community in our community guidelines: divine.video/safety and divine.video/terms.";
+const CONTACT_ROUTE = 'go to Settings > Help & About Divine > Support Center in the Divine app and tap Contact Support, or visit divine.video/support.';
+const SIGN_OFF = 'Thank you,\nThe Divine Team';
+
+/**
+ * Render an account notice with the shared greeting, guideline links and closing.
+ * @param {string} headline - the notice's own first sentence or sentences
+ * @param {{ contested?: boolean, paragraphs?: (string|null)[] }} [options]
+ *   Set contested to false for a restoration. Extra paragraphs precede the contact line.
+ * @returns {string}
+ */
+export function accountNotice(headline, { contested = true, paragraphs = [] } = {}) {
+  const contact = `If you have questions${contested ? ' or think this was a mistake' : ''}, ${CONTACT_ROUTE}`;
+  return ['Hi,', `${headline} ${GUIDELINES}`, ...paragraphs, contact, SIGN_OFF].filter(Boolean).join('\n\n');
+}
 
 /** Longest note allowed, in Unicode code points, after cleaning. */
 export const NOTE_MAX = 500;
@@ -118,7 +138,6 @@ export function buildSuspensionMessage({ reason, qualifier, banWarning, note, le
   const headline = [
     `Your Divine account has been suspended${length ? ` for ${lengthText(length)}` : ''} ${REASONS[reason]}.`,
     qualifier && QUALIFIERS[qualifier],
-    "You can read more about what's expected of the Divine community in our community guidelines: divine.video/safety and divine.video/terms.",
   ];
   const ending = [
     endsText ? `Your account will be restored on ${endsText}.` : endWithdrawn && 'Your suspension no longer has a set end date.',
@@ -126,12 +145,9 @@ export function buildSuspensionMessage({ reason, qualifier, banWarning, note, le
     // "Before you return" would imply a return date.
     endsText ? 'Please read the guidelines before you return to Divine.' : 'Please take the time to read the guidelines.',
   ];
-  return [
-    'Hi,',
-    headline.filter(Boolean).join(' '),
-    note && `A note from our moderation team:\n${note}`,
+  const paragraphs = [
+    note ? `A note from our moderation team:\n${note}` : null,
     ending.filter(Boolean).join(' '),
-    'If you have questions or think this was a mistake, go to Settings > Help & About Divine > Support Center in the Divine app and tap Contact Support, or visit divine.video/support.',
-    'Thank you,\nThe Divine Team',
-  ].filter(Boolean).join('\n\n');
+  ];
+  return accountNotice(headline.filter(Boolean).join(' '), { paragraphs });
 }

@@ -454,6 +454,89 @@ describe('HTTP hostname routing', () => {
     expect(preparedSql).toHaveLength(beforeErrors);
   });
 
+  it('keeps the moderator identity a Cloudflare Access quarantine records out of the public check-result endpoints', async () => {
+    const hash = '5'.repeat(64);
+    const moderationResults = new Map([[hash, {
+      sha256: hash,
+      action: 'REVIEW',
+      provider: 'hiveai',
+      scores: JSON.stringify({ nudity: 0.2 }),
+      categories: JSON.stringify([]),
+      moderated_at: '2026-03-07T00:00:00.000Z',
+      reviewed_by: null,
+      reviewed_at: null
+    }]]);
+    // The shared mock ignores UPDATEs; apply the quarantine write to the row
+    // so the public reads below see what the moderator action stored.
+    const baseDb = createDbMock({ moderationResults });
+    const db = {
+      ...baseDb,
+      prepare(sql) {
+        const statement = baseDb.prepare(sql);
+        if (!/UPDATE moderation_results\s+SET action = \?, review_notes = \?, reviewed_by = \?, reviewed_at = \?/.test(sql)) {
+          return statement;
+        }
+        let bindings = [];
+        return {
+          ...statement,
+          bind(...args) {
+            bindings = args;
+            return this;
+          },
+          async run() {
+            const [action, review_notes, reviewed_by, reviewed_at, sha256] = bindings;
+            Object.assign(moderationResults.get(sha256), { action, review_notes, reviewed_by, reviewed_at });
+            return { success: true };
+          }
+        };
+      }
+    };
+    const env = createEnv({ BLOSSOM_DB: db });
+    const moderatorHeaders = { 'cf-access-jwt-assertion': 'test-access-token' };
+
+    const quarantine = await worker.fetch(
+      new Request(`https://moderation-api.divine.video/api/v1/quarantine/${hash}`, {
+        method: 'POST',
+        headers: { ...moderatorHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quarantine: true, reason: 'test quarantine' })
+      }),
+      env
+    );
+    expect(quarantine.status).toBe(200);
+    expect(moderationResults.get(hash).reviewed_by).toBe('user:verified-mod@divine.video');
+
+    const single = await worker.fetch(
+      new Request(`https://moderation-api.divine.video/check-result/${hash}`),
+      env
+    );
+    expect(single.status).toBe(200);
+    const singleText = await single.text();
+    expect(singleText).not.toContain('verified-mod@divine.video');
+    const singleBody = JSON.parse(singleText);
+    expect(singleBody).not.toHaveProperty('reviewed_by');
+    expect(singleBody).toMatchObject({ action: 'QUARANTINE', quarantined: true });
+    expect(singleBody.reviewed_at).toBe(moderationResults.get(hash).reviewed_at);
+
+    const bulk = await worker.fetch(
+      new Request(`https://moderation-api.divine.video/check-results?sha256=${hash}`),
+      env
+    );
+    expect(bulk.status).toBe(200);
+    const bulkText = await bulk.text();
+    expect(bulkText).not.toContain('verified-mod@divine.video');
+    const bulkResult = JSON.parse(bulkText).results[hash];
+    expect(bulkResult).not.toHaveProperty('reviewed_by');
+    expect(bulkResult).toMatchObject({ action: 'QUARANTINE', quarantined: true });
+
+    // The authenticated decision lookup keeps the reviewer for moderators.
+    const decision = await worker.fetch(
+      new Request(`https://moderation-api.divine.video/api/v1/decisions/${hash}`, { headers: moderatorHeaders }),
+      env
+    );
+    expect(decision.status).toBe(200);
+    await expect(decision.json()).resolves.toMatchObject({ reviewed_by: 'user:verified-mod@divine.video' });
+  });
+
   it('reads the latest decision for a single hash after a moderation change', async () => {
     const hash = '4'.repeat(64);
     const row = { sha256: hash, action: 'SAFE' };
