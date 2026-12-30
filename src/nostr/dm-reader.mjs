@@ -32,6 +32,12 @@ const INBOX_FIRST_RUN_LOOKBACK_SECONDS = 7 * 86400;
 // Tolerance for a reporting client whose clock runs a little fast.
 const REPORT_CLOCK_SKEW_SECONDS = 5 * 60;
 
+// Keep the free-text child safety check local to the inbox. Mirrors the
+// public intake guard in Relay Manager shared/report-classification.ts.
+// This can only suppress outreach. It never changes the moderation decision.
+const SENSITIVE_AGE_REPORT = /(?:^|[^a-z0-9])(?:csam(?![a-z0-9])|sexual_minors(?![a-z0-9])|child[\s_-]*(?:porn|sexual[\s_-]+abuse(?![a-z0-9])))/i;
+
+
 /**
  * Resolve the timestamp a report DM should be recorded under.
  *
@@ -469,7 +475,8 @@ export async function processRumor(rumor, giftWrapId, moderatorPubkey, env) {
         // Receipt time is useful for triage, never for deciding to contact someone.
         // Only the dedicated private account report shape qualifies. Ambiguous
         // labels, message evidence and conflicting reasons stay manual.
-        directAgeReport: Boolean(accountHeader) && !claimsExcerpt && !rawSha256
+        directAgeReport: Boolean(accountHeader) && !SENSITIVE_AGE_REPORT.test(content)
+          && !claimsExcerpt && !rawSha256
           && rumorTags.filter(t => t?.[0] === 'reported_pubkey').length === 1
           && !rumorTags.some(t => ['a', 'e', 'sha256'].includes(t?.[0]))
           && rumorTags.filter(t => t?.[0] === 'l').length === 1

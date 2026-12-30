@@ -712,6 +712,17 @@ describe('DM Reader - processRumor private report intake', () => {
     expect((await intakeRows())[0]).toMatchObject({ direct_age_report: 0, status: 'pending' });
   });
 
+  it.each(['CSAM', 'child sexual abuse', 'sexual_minors', 'child-pornography'])(
+    'keeps sensitive free text in the manual inbox (%s)', async signal => {
+      const tags = privateReportTags({ label: 'NS-underageUser', nip56Type: 'other' });
+      const content = ACCOUNT_NOTE + '\nDetails: ' + signal;
+      await processRumor(rumor({ tags, content }), GIFT_WRAP, MODERATOR, { BLOSSOM_DB: db });
+      const [row] = await intakeRows();
+      expect(row).toMatchObject({ direct_age_report: 0, status: 'pending' });
+      expect(JSON.stringify(row)).not.toContain(signal);
+    },
+  );
+
   it.each(['message', 'mismatched', 'unrecognized'])('keeps %s reports manual even with a single age label', async kind => {
     const tags = privateReportTags({ label: 'NS-underageUser', nip56Type: 'other' });
     const content = kind === 'message' ? MESSAGE_NOTE.replace('Harassment', 'Underage User')
