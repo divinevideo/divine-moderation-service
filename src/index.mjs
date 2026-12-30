@@ -2201,6 +2201,24 @@ export default {
       });
     }
 
+    // Zendesk DM alerts: switch, queue depth and cursor. Read-only; no Zendesk
+    // calls, secrets, pubkeys or message text.
+    if (url.pathname === '/admin/api/zendesk-dm/status' && request.method === 'GET') {
+      const authError = await requireAuth(request, env);
+      if (authError) return authError;
+
+      try {
+        const { getZendeskDmStatus } = await import('./zendesk-dm/sync.mjs');
+        return new Response(JSON.stringify(await getZendeskDmStatus(env)), { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error(`[${requestId}] Failed to get Zendesk DM status:`, error);
+        return new Response(JSON.stringify({ error: 'Failed to get Zendesk DM status' }), {
+          status: 500,
+          headers: JSON_HEADERS
+        });
+      }
+    }
+
     // Get real stats for dashboard
     if (url.pathname === '/admin/api/stats') {
       const authError = await requireAuth(request, env);
@@ -5815,6 +5833,23 @@ async function runMigration() {
         }
       } catch (err) {
         console.error('[PRIVATE-REPORTS] Delivery step failed:', err);
+      }
+
+      // Turn typed creator replies into Zendesk tickets (src/zendesk-dm/).
+      // Off by default (ZENDESK_DM_ALERTS). Off makes no Zendesk call; it only
+      // creates the module's tables if missing and records that it was off, so
+      // the first enabled run starts from the end of dm_log. Not gated
+      // on NOSTR_PRIVATE_KEY: the queue and the outbox drain from D1.
+      // runZendeskDmSync never throws; the try is so nothing here can stop the
+      // steps below. Logs only when something happened, never message text.
+      try {
+        const { runZendeskDmSync } = await import('./zendesk-dm/sync.mjs');
+        const zd = await runZendeskDmSync(env);
+        if (zd.enqueued || zd.delivered || zd.retrying || zd.failed || zd.solved || zd.reset || zd.stoppedEarly || zd.error) {
+          console.log(`[ZENDESK-DM] mode=${zd.mode}: ${zd.enqueued} enqueued, ${zd.delivered} delivered, ${zd.retrying} retrying, ${zd.failed} failed, ${zd.solved} solved${zd.reset ? ', cursor reset' : ''}${zd.stoppedEarly ? ' (run stopped early)' : ''}${zd.error ? `, error: ${zd.error}` : ''}`);
+        }
+      } catch (err) {
+        console.error('[ZENDESK-DM] Sync step failed:', err);
       }
 
       // Prune dm_log rows past the Trust & Safety-decided one-year retention
