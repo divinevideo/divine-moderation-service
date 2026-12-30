@@ -448,6 +448,8 @@ export async function processRumor(rumor, giftWrapId, moderatorPubkey, env) {
   if (!isOutgoing && isReport && !relatedSha256 && env.BLOSSOM_DB) {
     const reported = parseReportedPubkeyTag(rumorTags);
     if (reported.pubkey) {
+      const observedAt = Date.now();
+      const reportedAt = resolveReportedAt(createdAt, observedAt);
       privateReport = {
         reportId: resolvePrivateReportId(rumorTags, giftWrapId),
         reporterPubkey: senderPubkey,
@@ -457,7 +459,10 @@ export async function processRumor(rumor, giftWrapId, moderatorPubkey, env) {
         // What dm_log actually stores, not what the tag claims: a tagged DM
         // with no excerpt section is stored whole, with no excerpt field.
         hasExcerpt: Boolean(excerptSplit),
-        reportedAt: resolveReportedAt(createdAt),
+        reportedAt,
+        // Receipt time is useful for triage, never for deciding to contact someone.
+        sourceTime: Number.isSafeInteger(createdAt) && createdAt > 0
+          && createdAt * 1000 <= observedAt && Date.parse(reportedAt) === createdAt * 1000,
       };
     } else if (reported.present && !alreadyLogged) {
       console.warn(`[DM-READER] Ignoring malformed reported_pubkey tag on report DM ${giftWrapId}; it stays in the inbox but is not queued for review`);

@@ -73,6 +73,14 @@ describe('private report intake', () => {
     return (await db.prepare('SELECT * FROM private_report_intake ORDER BY id').all()).results;
   }
 
+  it('leaves previously pending intake without source-time evidence after upgrade', async () => {
+    await recordPrivateReportIntake(db, intakeRow({ reportType: 'underage_user' }));
+    await db.prepare('ALTER TABLE private_report_intake DROP COLUMN source_time').run();
+    await initPrivateReportIntakeTable(db);
+    await initPrivateReportIntakeTable(db);
+    expect(await rows()).toMatchObject([{ status: 'pending', source_time: 0 }]);
+  });
+
   describe('resolvePrivateReportId', () => {
     it('uses the batch tag when it is a UUID, lowercased', () => {
       expect(resolvePrivateReportId([['batch', REPORT_ID.toUpperCase()]], GIFT_WRAP)).toBe(REPORT_ID);
@@ -259,6 +267,12 @@ describe('private report intake', () => {
       const [row] = await rows();
       expect(row.status).toBe('delivered');
       expect(row.outcome).toBe('age_review_exists');
+    });
+
+    it.each([true, false])('carries private age report source time provenance (%s)', async sourceTime => {
+      await recordPrivateReportIntake(db, intakeRow({ reportType: 'underage_user', sourceTime }));
+      await deliverPendingPrivateReports(deliveryEnv(), { nowMs: NOW_MS });
+      expect(fetchCalls[0].body.sourceTime).toBe(sourceTime ? true : undefined);
     });
 
     it('does not deliver a delivered row again', async () => {

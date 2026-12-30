@@ -685,6 +685,7 @@ describe('DM Reader - processRumor private report intake', () => {
           status: 'pending',
           attempts: 0,
         });
+        expect(rows[0].source_time).toBe(1);
         expect(Date.parse(rows[0].reported_at)).toBeGreaterThan(Date.now() - 60_000);
         // Identifiers only: neither the note nor the message is copied here.
         expect(JSON.stringify(rows[0])).not.toContain('keeps messaging me');
@@ -699,6 +700,12 @@ describe('DM Reader - processRumor private report intake', () => {
       });
     }
   }
+
+  it.each([undefined, 1600000000, 4102444800])('keeps fallback times out of age outreach (%s)', async created_at => {
+    const report = rumor({ tags: privateReportTags({ label: 'NS-underageUser', nip56Type: 'other' }), content: ACCOUNT_NOTE });
+    await processRumor({ ...report, created_at }, GIFT_WRAP, MODERATOR, { BLOSSOM_DB: db });
+    expect((await intakeRows())[0]).toMatchObject({ source_time: 0, status: 'pending' });
+  });
 
   // hasExcerpt tells relay-manager whether a message is stored beside the
   // report. A DM tagged as including one but missing the excerpt section is
