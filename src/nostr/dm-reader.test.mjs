@@ -712,6 +712,14 @@ describe('DM Reader - processRumor private report intake', () => {
     expect((await intakeRows())[0]).toMatchObject({ direct_age_report: 0, status: 'pending' });
   });
 
+  it.each(['message', 'mismatched', 'unrecognized'])('keeps %s reports manual even with a single age label', async kind => {
+    const tags = privateReportTags({ label: 'NS-underageUser', nip56Type: 'other' });
+    const content = kind === 'message' ? MESSAGE_NOTE.replace('Harassment', 'Underage User')
+      : kind === 'mismatched' ? ACCOUNT_NOTE.replace(REPORTED, 'e'.repeat(64)) : 'unknown';
+    await processRumor(rumor({ tags, content }), GIFT_WRAP, MODERATOR, { BLOSSOM_DB: db });
+    expect((await intakeRows())[0]).toMatchObject({ direct_age_report: 0, status: 'pending' });
+  });
+
   it.each([undefined, 1600000000, 4102444800])('keeps fallback times out of age outreach (%s)', async created_at => {
     const report = rumor({ tags: privateReportTags({ label: 'NS-underageUser', nip56Type: 'other' }), content: ACCOUNT_NOTE });
     await processRumor({ ...report, created_at }, GIFT_WRAP, MODERATOR, { BLOSSOM_DB: db });

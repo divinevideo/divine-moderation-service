@@ -450,6 +450,12 @@ export async function processRumor(rumor, giftWrapId, moderatorPubkey, env) {
     if (reported.pubkey) {
       const observedAt = Date.now();
       const reportedAt = resolveReportedAt(createdAt, observedAt);
+      // A private message report without an excerpt has the same tags as
+      // an account report. Only the account header and matching third line
+      // disambiguate them. The reason title is localized. Never forward text.
+      const [kind, reasonLine, subject] = typeof content === 'string' ? content.split(/\r?\n/, 3) : [];
+      const accountHeader = kind === 'User Report' && reasonLine?.startsWith('Reason: ')
+        && subject?.toLowerCase() === `user pubkey: ${reported.pubkey}`;
       privateReport = {
         reportId: resolvePrivateReportId(rumorTags, giftWrapId),
         reporterPubkey: senderPubkey,
@@ -463,7 +469,7 @@ export async function processRumor(rumor, giftWrapId, moderatorPubkey, env) {
         // Receipt time is useful for triage, never for deciding to contact someone.
         // Only the dedicated private account report shape qualifies. Ambiguous
         // labels, message evidence and conflicting reasons stay manual.
-        directAgeReport: !claimsExcerpt && !rawSha256
+        directAgeReport: Boolean(accountHeader) && !claimsExcerpt && !rawSha256
           && rumorTags.filter(t => t?.[0] === 'reported_pubkey').length === 1
           && !rumorTags.some(t => ['a', 'e', 'sha256'].includes(t?.[0]))
           && rumorTags.filter(t => t?.[0] === 'l').length === 1
