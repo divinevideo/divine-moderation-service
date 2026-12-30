@@ -32,6 +32,12 @@ const INBOX_FIRST_RUN_LOOKBACK_SECONDS = 7 * 86400;
 // Tolerance for a reporting client whose clock runs a little fast.
 const REPORT_CLOCK_SKEW_SECONDS = 5 * 60;
 
+// Keep the free-text child safety check local to the inbox. Mirrors the
+// public intake guard in Relay Manager shared/report-classification.ts.
+// This can only suppress outreach. It never changes the moderation decision.
+const SENSITIVE_AGE_REPORT = /(?:^|[^a-z0-9])(?:csam(?![a-z0-9])|sexual_minors(?![a-z0-9])|child[\s_-]*(?:porn|sexual[\s_-]+abuse(?![a-z0-9])))/i;
+
+
 /**
  * Resolve the timestamp a report DM should be recorded under.
  *
@@ -448,6 +454,14 @@ export async function processRumor(rumor, giftWrapId, moderatorPubkey, env) {
   if (!isOutgoing && isReport && !relatedSha256 && env.BLOSSOM_DB) {
     const reported = parseReportedPubkeyTag(rumorTags);
     if (reported.pubkey) {
+      const observedAt = Date.now();
+      const reportedAt = resolveReportedAt(createdAt, observedAt);
+      // A private message report without an excerpt has the same tags as
+      // an account report. Only the account header and matching third line
+      // disambiguate them. The reason title is localized. Never forward text.
+      const [kind, reasonLine, subject] = typeof content === 'string' ? content.split(/\r?\n/, 3) : [];
+      const accountHeader = kind === 'User Report' && reasonLine?.startsWith('Reason: ')
+        && subject?.toLowerCase() === `user pubkey: ${reported.pubkey}`;
       privateReport = {
         reportId: resolvePrivateReportId(rumorTags, giftWrapId),
         reporterPubkey: senderPubkey,
@@ -457,7 +471,19 @@ export async function processRumor(rumor, giftWrapId, moderatorPubkey, env) {
         // What dm_log actually stores, not what the tag claims: a tagged DM
         // with no excerpt section is stored whole, with no excerpt field.
         hasExcerpt: Boolean(excerptSplit),
-        reportedAt: resolveReportedAt(createdAt),
+        reportedAt,
+        // Receipt time is useful for triage, never for deciding to contact someone.
+        // Only the dedicated private account report shape qualifies. Ambiguous
+        // labels, message evidence and conflicting reasons stay manual.
+        directAgeReport: Boolean(accountHeader) && !SENSITIVE_AGE_REPORT.test(content)
+          && !claimsExcerpt && !rawSha256
+          && rumorTags.filter(t => t?.[0] === 'reported_pubkey').length === 1
+          && !rumorTags.some(t => ['a', 'e', 'sha256'].includes(t?.[0]))
+          && rumorTags.filter(t => t?.[0] === 'l').length === 1
+          && rumorTags.some(t => t?.[0] === 'l' && t[1] === 'NS-underageUser' && t[2] === 'social.nos.ontology')
+          && rumorTags.every(t => t?.[0] !== 'report' && (t?.[0] !== 'report_type' || t[1] === 'other'))
+          && Number.isSafeInteger(createdAt) && createdAt > 0
+          && createdAt * 1000 <= observedAt && Date.parse(reportedAt) === createdAt * 1000,
       };
     } else if (reported.present && !alreadyLogged) {
       console.warn(`[DM-READER] Ignoring malformed reported_pubkey tag on report DM ${giftWrapId}; it stays in the inbox but is not queued for review`);

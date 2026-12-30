@@ -685,6 +685,7 @@ describe('DM Reader - processRumor private report intake', () => {
           status: 'pending',
           attempts: 0,
         });
+        expect(rows[0].direct_age_report).toBe(reportType === 'underage_user' && !includesMessage ? 1 : 0);
         expect(Date.parse(rows[0].reported_at)).toBeGreaterThan(Date.now() - 60_000);
         // Identifiers only: neither the note nor the message is copied here.
         expect(JSON.stringify(rows[0])).not.toContain('keeps messaging me');
@@ -699,6 +700,42 @@ describe('DM Reader - processRumor private report intake', () => {
       });
     }
   }
+
+  it.each([
+    [['l', 'NS-childSafety', 'social.nos.ontology']],
+    [['reported_pubkey', 'e'.repeat(64)]],
+    [['report_type', 'illegal']],
+  ])('keeps an ambiguous age report for manual review (%j)', async extra => {
+    const tags = privateReportTags({ label: 'NS-underageUser', nip56Type: 'other' });
+    tags.push(extra);
+    await processRumor(rumor({ tags, content: ACCOUNT_NOTE }), GIFT_WRAP, MODERATOR, { BLOSSOM_DB: db });
+    expect((await intakeRows())[0]).toMatchObject({ direct_age_report: 0, status: 'pending' });
+  });
+
+  it.each(['CSAM', 'child sexual abuse', 'sexual_minors', 'child-pornography'])(
+    'keeps sensitive free text in the manual inbox (%s)', async signal => {
+      const tags = privateReportTags({ label: 'NS-underageUser', nip56Type: 'other' });
+      const content = ACCOUNT_NOTE + '\nDetails: ' + signal;
+      await processRumor(rumor({ tags, content }), GIFT_WRAP, MODERATOR, { BLOSSOM_DB: db });
+      const [row] = await intakeRows();
+      expect(row).toMatchObject({ direct_age_report: 0, status: 'pending' });
+      expect(JSON.stringify(row)).not.toContain(signal);
+    },
+  );
+
+  it.each(['message', 'mismatched', 'unrecognized'])('keeps %s reports manual even with a single age label', async kind => {
+    const tags = privateReportTags({ label: 'NS-underageUser', nip56Type: 'other' });
+    const content = kind === 'message' ? MESSAGE_NOTE.replace('Harassment', 'Underage User')
+      : kind === 'mismatched' ? ACCOUNT_NOTE.replace(REPORTED, 'e'.repeat(64)) : 'unknown';
+    await processRumor(rumor({ tags, content }), GIFT_WRAP, MODERATOR, { BLOSSOM_DB: db });
+    expect((await intakeRows())[0]).toMatchObject({ direct_age_report: 0, status: 'pending' });
+  });
+
+  it.each([undefined, 1600000000, 4102444800])('keeps fallback times out of age outreach (%s)', async created_at => {
+    const report = rumor({ tags: privateReportTags({ label: 'NS-underageUser', nip56Type: 'other' }), content: ACCOUNT_NOTE });
+    await processRumor({ ...report, created_at }, GIFT_WRAP, MODERATOR, { BLOSSOM_DB: db });
+    expect((await intakeRows())[0]).toMatchObject({ direct_age_report: 0, status: 'pending' });
+  });
 
   // hasExcerpt tells relay-manager whether a message is stored beside the
   // report. A DM tagged as including one but missing the excerpt section is

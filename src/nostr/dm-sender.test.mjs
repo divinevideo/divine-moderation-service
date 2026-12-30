@@ -874,6 +874,16 @@ describe('DM Sender - selectTemplate (Category-Specific)', () => {
     expect(msg).not.toContain('divine.video/video/');
   });
 
+  it('asks only for an age band through Support without reporting details or a sanction', () => {
+    const msg = selectTemplate('ACCOUNT_AGE_CHECK', 'private report', '{"self_harm":0.95}', 'abc123', 'sensitive title', null, '2027-01-01T00:00:00Z');
+    expect(msg).toBe(selectTemplate('ACCOUNT_AGE_CHECK', null, null, null));
+    expect(msg).toContain('Are you 16 or older?');
+    expect(msg).toContain('Contact Support');
+    expect(msg).toContain('birth date');
+    expect(msg).not.toMatch(/suspend|restrict|report|deadline|abc123|2027|sensitive title|self.harm/i);
+    expect(renderComposeTemplate('ACCOUNT_AGE_CHECK')).toBeNull();
+  });
+
   it('should resolve ACCOUNT_RESTORED through the live dispatch path', () => {
     const msg = selectTemplate('ACCOUNT_RESTORED', null, null, null);
 
