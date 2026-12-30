@@ -75,10 +75,10 @@ describe('private report intake', () => {
 
   it('leaves previously pending intake without source-time evidence after upgrade', async () => {
     await recordPrivateReportIntake(db, intakeRow({ reportType: 'underage_user' }));
-    await db.prepare('ALTER TABLE private_report_intake DROP COLUMN source_time').run();
+    await db.prepare('ALTER TABLE private_report_intake DROP COLUMN direct_age_report').run();
     await initPrivateReportIntakeTable(db);
     await initPrivateReportIntakeTable(db);
-    expect(await rows()).toMatchObject([{ status: 'pending', source_time: 0 }]);
+    expect(await rows()).toMatchObject([{ status: 'pending', direct_age_report: 0 }]);
   });
 
   describe('resolvePrivateReportId', () => {
@@ -269,10 +269,10 @@ describe('private report intake', () => {
       expect(row.outcome).toBe('age_review_exists');
     });
 
-    it.each([true, false])('carries private age report source time provenance (%s)', async sourceTime => {
-      await recordPrivateReportIntake(db, intakeRow({ reportType: 'underage_user', sourceTime }));
+    it.each([true, false])('carries private age report source time provenance (%s)', async directAgeReport => {
+      await recordPrivateReportIntake(db, intakeRow({ reportType: 'underage_user', directAgeReport }));
       await deliverPendingPrivateReports(deliveryEnv(), { nowMs: NOW_MS });
-      expect(fetchCalls[0].body.sourceTime).toBe(sourceTime ? true : undefined);
+      expect(fetchCalls[0].body.directAgeReport).toBe(directAgeReport ? true : undefined);
     });
 
     it('does not deliver a delivered row again', async () => {

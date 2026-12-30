@@ -83,7 +83,7 @@ export async function initPrivateReportIntakeTable(db) {
       gift_wrap_id TEXT NOT NULL,
       has_excerpt INTEGER NOT NULL DEFAULT 0,
       reported_at TEXT NOT NULL,
-      source_time INTEGER NOT NULL DEFAULT 0,
+      direct_age_report INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'delivered', 'rejected')),
       outcome TEXT,
@@ -98,9 +98,9 @@ export async function initPrivateReportIntakeTable(db) {
   `).run();
   // Legacy and in-flight rows have no proof of original time. Never backfill them.
   const columns = await db.prepare('PRAGMA table_info(private_report_intake)').all();
-  if (!columns.results.some(column => column.name === 'source_time')) {
+  if (!columns.results.some(column => column.name === 'direct_age_report')) {
     try {
-      await db.prepare('ALTER TABLE private_report_intake ADD COLUMN source_time INTEGER NOT NULL DEFAULT 0').run();
+      await db.prepare('ALTER TABLE private_report_intake ADD COLUMN direct_age_report INTEGER NOT NULL DEFAULT 0').run();
     } catch (error) {
       if (!String(error).includes('duplicate column name')) throw error;
     }
@@ -186,7 +186,7 @@ export function canonicalPrivateReportType(reportType) {
  * @param {D1Database} db
  * @param {{reportId: string, reporterPubkey: string, reportedPubkey: string,
  *   reportType: string, giftWrapId: string, hasExcerpt: boolean,
- *   reportedAt: string, sourceTime?: boolean}} report
+ *   reportedAt: string, directAgeReport?: boolean}} report
  * @returns {D1PreparedStatement}
  */
 export function preparePrivateReportIntakeInsert(db, {
@@ -197,12 +197,12 @@ export function preparePrivateReportIntakeInsert(db, {
   giftWrapId,
   hasExcerpt,
   reportedAt,
-  sourceTime,
+  directAgeReport,
 }) {
   return db.prepare(`
     INSERT INTO private_report_intake (
       report_id, reporter_pubkey, reported_pubkey, report_type,
-      gift_wrap_id, has_excerpt, reported_at, source_time
+      gift_wrap_id, has_excerpt, reported_at, direct_age_report
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(reporter_pubkey, report_id) DO NOTHING
   `).bind(
@@ -213,7 +213,7 @@ export function preparePrivateReportIntakeInsert(db, {
     giftWrapId,
     hasExcerpt ? 1 : 0,
     reportedAt,
-    sourceTime === true ? 1 : 0,
+    directAgeReport === true ? 1 : 0,
   );
 }
 
@@ -287,7 +287,7 @@ function handoffBody(row) {
     reporterPubkey: row.reporter_pubkey,
     reportType: row.report_type,
     reportedAt: row.reported_at,
-    ...(row.report_type === 'underage_user' && row.source_time === 1 ? { sourceTime: true } : {}),
+    ...(row.report_type === 'underage_user' && row.direct_age_report === 1 ? { directAgeReport: true } : {}),
     hasExcerpt: row.has_excerpt === 1,
     giftWrapId: row.gift_wrap_id,
   };

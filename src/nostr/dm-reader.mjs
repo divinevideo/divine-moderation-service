@@ -461,7 +461,15 @@ export async function processRumor(rumor, giftWrapId, moderatorPubkey, env) {
         hasExcerpt: Boolean(excerptSplit),
         reportedAt,
         // Receipt time is useful for triage, never for deciding to contact someone.
-        sourceTime: Number.isSafeInteger(createdAt) && createdAt > 0
+        // Only the dedicated private account report shape qualifies. Ambiguous
+        // labels, message evidence and conflicting reasons stay manual.
+        directAgeReport: !claimsExcerpt && !rawSha256
+          && rumorTags.filter(t => t?.[0] === 'reported_pubkey').length === 1
+          && !rumorTags.some(t => ['a', 'e', 'sha256'].includes(t?.[0]))
+          && rumorTags.filter(t => t?.[0] === 'l').length === 1
+          && rumorTags.some(t => t?.[0] === 'l' && t[1] === 'NS-underageUser' && t[2] === 'social.nos.ontology')
+          && rumorTags.every(t => t?.[0] !== 'report' && (t?.[0] !== 'report_type' || t[1] === 'other'))
+          && Number.isSafeInteger(createdAt) && createdAt > 0
           && createdAt * 1000 <= observedAt && Date.parse(reportedAt) === createdAt * 1000,
       };
     } else if (reported.present && !alreadyLogged) {
