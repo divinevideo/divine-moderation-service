@@ -160,6 +160,15 @@ const TEMPLATES = {
   ACCOUNT_BANNED: () =>
     accountNotice("Your account has been banned for violating Divine's content policies. This is a permanent action."),
 
+  // Fixed text only. A question is not an enforcement notice and stays rate limited.
+  ACCOUNT_AGE_CHECK: () =>
+    accountNotice('Are you 16 or older? Divine accounts are for people aged 16 and up.', {
+      contested: false,
+      paragraphs: [
+        'Please use Contact Support in the Divine app to tell us “I’m 16 or older” or “I’m under 16”. You can also email contact@divine.video. Please leave out your birth date, ID and photos.',
+      ],
+    }),
+
   // Account-level restoration: no content link, and nothing to contest.
   // Sent when a previously suspended/banned account is reinstated.
   ACCOUNT_RESTORED: () =>
@@ -344,7 +353,7 @@ export const COMPOSE_TEMPLATES = [
  */
 export function renderComposeTemplate(key, opts = {}) {
   const { category = null, sha256 = null, title = null, publishedAt = null } = opts;
-  if (!TEMPLATES[key]) return null;
+  if (!TEMPLATES[key] || key === 'ACCOUNT_AGE_CHECK') return null;
   return selectTemplate(key, null, category, sha256, title, publishedAt);
 }
 

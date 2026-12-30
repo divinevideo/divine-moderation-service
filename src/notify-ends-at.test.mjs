@@ -72,6 +72,15 @@ describe('POST /api/v1/notify forwards endsAt', () => {
     dmMocks.sendModerationDM.mockResolvedValue({ sent: true });
   });
 
+  it('accepts a separate age question without forwarding suspension details', async () => {
+    const response = await post({ recipientPubkey: PK, action: 'ACCOUNT_AGE_CHECK' });
+    expect(response.status).toBe(200);
+    expect(dmMocks.sendModerationDM).toHaveBeenCalledWith(PK, null, 'ACCOUNT_AGE_CHECK', null, expect.anything(), null, {});
+    const bad = await post({ recipientPubkey: PK, action: 'ACCOUNT_AGE_CHECK', suspension: { reason: 'other', note: 'custom' } });
+    expect(bad.status).toBe(400);
+    expect(dmMocks.sendModerationDM).toHaveBeenCalledTimes(1);
+  });
+
   it('passes endsAt through to the DM sender', async () => {
     const response = await post({ recipientPubkey: PK, action: 'ACCOUNT_SUSPENDED', endsAt: END });
     expect(response.status).toBe(200);
